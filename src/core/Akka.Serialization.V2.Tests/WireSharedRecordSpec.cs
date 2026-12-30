@@ -143,7 +143,7 @@ public sealed class WireSharedRecordSpec
             """);
         // Price has the same fields as Money, but the baseline names the type each field uses.
         Validate(switched, Contract).GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG061")
-            .Which.GetMessage(null).Should().Contain("from 'Tax: Type<Shop.Money> required' to 'Tax: Type<Shop.Price> required'");
+            .Which.GetMessage(null).Should().Contain("changed 'field Shop.Line 3' to name 'Shop.Price' in place of shipped type 'Shop.Money', which is still in use");
 
         // Shipped that names Price must also hold Price.
         var accepted = Contract.Replace("Tax: Type<Shop.Money>", "Tax: Type<Shop.Price>");
@@ -176,6 +176,53 @@ public sealed class WireSharedRecordSpec
         Validate(renamed, Contract.Replace(from, to)).GeneratorDiagnostics.Should().BeEmpty();
         Validate(renamed.Replace(change, changed), Contract).GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)
             .Should().ContainSingle(d => d.Id == "AKKASG061").Which.GetMessage(null).Should().Contain($"'{key}'");
+    }
+
+    [Theory(DisplayName = "A type whose lines now name two types, or a name that is taken, fails once and says why it is not a rename")]
+    [InlineData("Price", 1, "removed shipped type 'Shop.Money', and 'field Shop.Line 2', 'field Shop.Line 3', 'field Shop.Refunded 1', " +
+        "'field history 2', 'field paid 1', 'field placed 2' now name 'Shop.Fee' and 'Shop.Price'")]
+    [InlineData("Cash", 3, "changed 'field Shop.Line 2', 'field Shop.Refunded 1', 'field history 2', 'field paid 1', 'field placed 2' " +
+        "to name 'Shop.Cash' in place of shipped type 'Shop.Money', which is still in use")]
+    public void Should_FailOnce_When_RenameCannotBePaired(string name, int count, string expected)
+    {
+        // Price: Money split into Price and Fee, which have its fields. Cash: Money renamed to Cash, and a new Money
+        // with other fields takes the old name and one of its fields.
+        var source = name == "Price"
+            ? Shop.Replace("Money Tax", "Fee Tax").Replace("Money Amount, [property: AkkaField(2)] Currency Currency) : IOrderEvent",
+                    "Fee Amount, [property: AkkaField(2)] Currency Currency) : IOrderEvent").Replace("<string, Money>", "<string, Fee>")
+                .Replace("Money", "Price").Replace("namespace Shop;", "namespace Shop;\n[AkkaSerializable]\npublic readonly record struct " +
+                    "Fee([property: AkkaField(1)] long Amount, [property: AkkaField(2)] Currency Currency);")
+            : Shop.Replace("Money", "Cash").Replace("Cash Tax", "Money Tax").Replace("namespace Shop;",
+                "namespace Shop;\n[AkkaSerializable]\npublic readonly record struct Money([property: AkkaField(1)] string Code);");
+        var errors = Validate(source, Contract).GeneratorDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        errors.Should().HaveCount(count).And.OnlyContain(d => d.Id == "AKKASG061");
+        errors.Should().ContainSingle(d => d.GetMessage(null).Contains("not taken as a rename")).Which.GetMessage(null).Should()
+            .Contain(expected).And.Contain("write ").And.Contain("by hand");
+    }
+
+    [Fact(DisplayName = "A type and an enum that shipped with the same name are renamed apart")]
+    public void Should_RenameEach_When_TypeAndEnumShareAName()
+    {
+        var shipped = Contract.Replace("Enum<Shop.Currency>", "Enum<Shop.Money>").Replace("enum Shop.Currency ", "enum Shop.Money ");
+        Validate(Shop.Replace("Money", "Cash").Replace("Currency ", "Coin "), shipped).GeneratorDiagnostics.Should().HaveCount(2)
+            .And.OnlyContain(d => d.Id == "AKKASG065").And.Contain(d => d.GetMessage(null).Contains("type 'Shop.Money' to 'Shop.Cash'"))
+            .And.Contain(d => d.GetMessage(null).Contains("enum 'Shop.Money' to 'Shop.Coin'"));
+    }
+
+    [Fact(DisplayName = "An enum with no members has a line, so Shipped cannot drop an enum that shipped with members")]
+    public void Should_RecordEmptyEnum_When_EnumHasNoMembers()
+    {
+        var empty = Shop.Replace("USD = 0, EUR = 1, GBP = 2", "");
+        var shipped = Describe(empty);
+        shipped.Should().Contain("enum Shop.Currency = Empty\n").And.NotContain("enum Shop.Currency USD");
+
+        // An enum that shipped empty may gain members.
+        Validate(Shop, shipped, "enum Shop.Currency USD = 0\nenum Shop.Currency EUR = 1\nenum Shop.Currency GBP = 2").GeneratorDiagnostics.Should().BeEmpty();
+
+        // An enum that shipped with members cannot be emptied by dropping its lines from Shipped.
+        var dropped = string.Concat(Contract.Split('\n').Where(line => line.Length > 0 && !line.StartsWith("enum Shop.Currency ")).Select(line => line + "\n"));
+        Validate(empty, dropped, "enum Shop.Currency = Empty").GeneratorDiagnostics.Should().ContainSingle()
+            .Which.Should().Match<Diagnostic>(d => d.Id == "AKKASG060" && d.GetMessage(null).Contains("'Shop.Currency'"));
     }
 
     [Fact(DisplayName = "A namespace move pairs each nested type and enum through the rows that use it, even when shapes repeat")]
@@ -247,13 +294,23 @@ public sealed class WireSharedRecordSpec
             .Match<Diagnostic>(d => d.Id == "AKKASG060" && d.GetMessage(null).Contains($"'{record}'"));
     }
 
-    [Fact(DisplayName = "Two records with one name cannot be tracked")]
-    public void Should_RejectBaseline_When_ManifestEqualsANestedTypeName()
+    [Theory(DisplayName = "A record name that the baseline cannot hold is rejected")]
+    [InlineData(false, "two records named 'Shop.Money'")]
+    [InlineData(true, "the name 'Akka.Serialization.V2.FSharp.TestTypes.Odd Record', which has a space")]
+    public void Should_RejectBaseline_When_RecordNameCannotBeTracked(bool spaced, string expected)
     {
-        GeneratorTestHarness.RunWithAdditionalTexts(Shop.Replace("Manifest = \"paid\"", "Manifest = \"Shop.Money\""),
-                new TextFile("Akka.WireFormat.Inspect", "130010"))
+        // An F# name in double backticks can have a space, which the baseline uses to split keys.
+        const string fsharp = """
+            using Akka.Serialization.V2;
+            using Akka.Serialization.V2.FSharp.TestTypes;
+            namespace Probe;
+            [AkkaSerializer<ISpaced>("spaced", 130097)]
+            public sealed partial class SpacedSerializer : AkkaSerializer;
+            """;
+        GeneratorTestHarness.RunWithAdditionalTexts(spaced ? fsharp : Shop.Replace("Manifest = \"paid\"", "Manifest = \"Shop.Money\""),
+                new TextFile("Akka.WireFormat.Inspect", spaced ? "130097" : "130010"))
             .GeneratorDiagnostics.Should().ContainSingle(d => d.Id == "AKKASG063")
-            .Which.GetMessage(null).Should().Contain("two records named 'Shop.Money'");
+            .Which.GetMessage(null).Should().Contain(expected);
     }
 
     private const string FSharpTypes = "Akka.Serialization.V2.FSharp.TestTypes.";

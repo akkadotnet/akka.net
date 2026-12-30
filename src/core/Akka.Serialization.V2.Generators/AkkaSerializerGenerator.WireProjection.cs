@@ -116,6 +116,8 @@ public sealed partial class AkkaSerializerGenerator
             if (!_types.TryGetValue(message.Key, out name))
             {
                 name = WireTypeName(message.Key);
+                if (HasUnsafeName(message.Key))
+                    return Unsupported(site, $"the name '{name}', which has a space, brace or angle bracket,");
                 // An escaped manifest can look like a CLR name.
                 if (!_names.Add(name))
                     return Unsupported(site, $"two records named '{name}'");
@@ -238,12 +240,16 @@ public sealed partial class AkkaSerializerGenerator
                     return "Int32";
 
                 var name = WireTypeName(mapping.Key);
+                if (HasUnsafeName(mapping.Key))
+                    return Unsupported(site, $"the name '{name}', which has a space, brace or angle bracket,");
                 if (!_enums.ContainsKey(name))
                 {
-                    _enums.Add(name, type.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue)
+                    var members = type.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue)
                         .Select(member => new WireEntry("enum " + name + " " + member.Name, "",
                             Convert.ToString(member.ConstantValue, CultureInfo.InvariantCulture)!, site.Source, "enum " + name))
-                        .ToImmutableArray());
+                        .ToImmutableArray();
+                    // An enum with no members has one line, so that Shipped can show that it shipped empty.
+                    _enums.Add(name, members.IsEmpty ? [new WireEntry("enum " + name, "", EmptyEnum, site.Source, "enum " + name)] : members);
                 }
 
                 return "Enum<" + name + ">";
@@ -280,6 +286,11 @@ public sealed partial class AkkaSerializerGenerator
 
         return type.TypeArguments.IsEmpty ? name : name + "<" + string.Join(",", type.TypeArguments.Select(WireTypeName)) + ">";
     }
+
+    // Keys and values are split at spaces and braces, and names in Type<> are balanced by angle brackets.
+    // An F# name in double backticks can have any of them.
+    private static bool HasUnsafeName(TypeKey type) =>
+        type.MetadataName.IndexOfAny([' ', '{', '}', '<', '>']) >= 0 || type.TypeArguments.Any(HasUnsafeName);
 
     // Formatter keys start with an assembly identity, whose version changes with every release.
     private static string FormatterTypeName(TypeKey type)

@@ -26,6 +26,7 @@ public sealed partial class AkkaSerializerGenerator
     private const string InspectionRequest = "Akka.WireFormat.Inspect";
     private const string WireBaselineSeparator = " = ";
     private const string WireNameSeparator = ": ";
+    private const string EmptyEnum = "Empty";
 
     private static readonly Regex RecordNames = new(@"(?<=\b(?:Type|Enum|Formatter))<(?>[^<>]+|(?<open><)|(?<-open>>))*(?(open)(?!))>");
 
@@ -102,8 +103,8 @@ public sealed partial class AkkaSerializerGenerator
             {
                 var (shipped, unshipped) = pair;
                 var current = contract.ToDictionary(row => row.Key, StringComparer.Ordinal);
-                if (HoldsNamedRecords(context, name, shipped, unshipped, current)
-                         && CompareWireBaselines(context, name, shipped, unshipped, current, locations) is var comparison && properties is not null)
+                if (HoldsNamedRecords(context, name, shipped)
+                    && CompareWireBaselines(context, name, shipped, unshipped, current, locations) is var comparison && properties is not null)
                 {
                     // For the tool: the rows that Shipped covers, the rows still pending, and Shipped with new names.
                     properties = properties.Add("covered", Lines(contract.Where(row => comparison.Released.Contains(row.Key))))
@@ -206,10 +207,8 @@ public sealed partial class AkkaSerializerGenerator
     }
 
     // Each record that a shipped row names must be shipped too, or a change to it would go unchecked.
-    // An enum has no line of its own, so an enum that shipped with no members passes while Unshipped
-    // holds every member it has gained.
-    private static bool HoldsNamedRecords(SourceProductionContext context, string serializer, Dictionary<string, BaselineEntry> shipped,
-        Dictionary<string, BaselineEntry> unshipped, Dictionary<string, WireEntry> current)
+    // An enum that has no members still has a line.
+    private static bool HoldsNamedRecords(SourceProductionContext context, string serializer, Dictionary<string, BaselineEntry> shipped)
     {
         var held = new HashSet<string>(shipped.Keys.Where(key => key.StartsWith("message ", StringComparison.Ordinal) || IsRecordRow(key))
             .Select(RecordId), StringComparer.Ordinal);
@@ -218,8 +217,7 @@ public sealed partial class AkkaSerializerGenerator
         {
             foreach (var record in RecordIds(entry.Value.Value))
             {
-                if (!held.Add(record) || record.StartsWith("enum ", StringComparison.Ordinal) && current.Keys
-                        .Where(key => key.StartsWith(record + " ", StringComparison.Ordinal)).All(unshipped.ContainsKey))
+                if (!held.Add(record))
                     continue;
                 complete = false;
                 context.ReportDiagnostic(Diagnostic.Create(InvalidWireBaseline, entry.Value.Location,
@@ -231,8 +229,8 @@ public sealed partial class AkkaSerializerGenerator
         return complete;
     }
 
-    // Released holds the current keys that Shipped covers. Renames maps the old name of each renamed
-    // nested type or enum to its new one.
+    // Released holds the current keys that Shipped covers. Renames maps each renamed nested type or
+    // enum, as "type Name" or "enum Name", to its new name.
     private sealed record WireComparison(bool Compatible, HashSet<string> Released, Dictionary<string, string> Renames);
 
     // Rows name the records of nested types and enums, so a removed record is reported once
@@ -253,23 +251,19 @@ public sealed partial class AkkaSerializerGenerator
         var renames = new Dictionary<string, string>(StringComparer.Ordinal);
         var promoted = new Dictionary<string, string>(StringComparer.Ordinal);
         var removed = new HashSet<string>(StringComparer.Ordinal);
-        FindChangedRecords(shipped, current, renames, promoted, removed);
+        var moved = FindChangedRecords(context, shipped, current, renames, promoted, removed);
         foreach (var rename in renames.OrderBy(rename => rename.Key, StringComparer.Ordinal))
         {
-            var head = current.TryGetValue("type " + rename.Value, out var type) ? type
-                : current.Values.First(row => row.Key.StartsWith("enum " + rename.Value + " ", StringComparison.Ordinal));
+            var id = RecordKind(rename.Key) + rename.Value;
+            var head = current.Values.First(row => IsRecordRow(row.Key) && RecordId(row.Key) == id);
             context.ReportDiagnostic(Diagnostic.Create(ShippedWireNameOutOfDate, WireSourceLocation(head.Source, locations),
                 ImmutableDictionary<string, string?>.Empty.Add("serializer", serializer), serializer,
-                $"renamed shipped {RecordKind(head.Key)}'{rename.Key}' to '{rename.Value}'{usage.Of(head.Key)}. No name of a nested type " +
+                $"renamed shipped {RecordKind(rename.Key)}'{RecordOf(rename.Key)}' to '{rename.Value}'{usage.Of(head.Key)}. No name of a nested type " +
                 $"or enum goes on the wire, so the bytes are the same. Run 'dotnet akka-wire update' to write the new name in {serializer}{ShippedWireBaselineSuffix}"));
         }
 
-        foreach (var record in removed.OrderBy(record => record, StringComparer.Ordinal))
-        {
-            var first = shipped.Where(entry => RecordId(entry.Key) == record).Min(entry => entry.Value.Location.SourceSpan.Start);
-            Break(shipped.Values.First(entry => entry.Location.SourceSpan.Start == first).Location,
-                $"removed shipped {record.Substring(0, 5)}'{RecordOf(record)}' and every entry under it. Restore the contract");
-        }
+        foreach (var record in removed.Where(record => !moved.ContainsKey(record)).OrderBy(record => record, StringComparer.Ordinal))
+            Break(FirstLine(record), $"removed shipped {record.Substring(0, 5)}'{RecordOf(record)}' and every entry under it. Restore the contract");
 
         // A nested type that joined the protocol keeps its rows under its manifest. Its head row says that
         // the type shipped, so its fields stay protected, while the new manifest row is pending.
@@ -277,11 +271,12 @@ public sealed partial class AkkaSerializerGenerator
         var shippedRecords = new HashSet<string>(StringComparer.Ordinal);
         var released = new HashSet<string>(StringComparer.Ordinal);
         var renamedEnumMembers = new HashSet<string>(StringComparer.Ordinal);
+        var explained = moved.Keys.ToDictionary(record => record, _ => new List<string>(), StringComparer.Ordinal);
         foreach (var entry in shipped)
         {
             if (removed.Contains(RecordId(entry.Key)))
                 continue;
-            if (entry.Key.StartsWith("type ", StringComparison.Ordinal) && promoted.TryGetValue(RecordOf(entry.Key), out var manifest))
+            if (entry.Key.StartsWith("type ", StringComparison.Ordinal) && promoted.TryGetValue(RecordId(entry.Key), out var manifest))
             {
                 shippedRecords.Add("message " + manifest);
                 continue;
@@ -294,6 +289,11 @@ public sealed partial class AkkaSerializerGenerator
             shippedRecords.Add(key);
             if (!current.TryGetValue(key, out var wire))
             {
+                // An enum that shipped with no members has since gained some.
+                if (key.StartsWith("enum ", StringComparison.Ordinal) && key.IndexOf(' ', 5) < 0
+                    && current.Keys.Any(other => other.StartsWith(key + " ", StringComparison.Ordinal)))
+                    continue;
+
                 // An enum member's name is part of its key, so a rename looks like a removal and an addition.
                 var renamed = current.Values.FirstOrDefault(other => other.Value == value && !shipped.ContainsKey(other.Key)
                     && other.Scope.StartsWith("enum ", StringComparison.Ordinal)
@@ -304,8 +304,31 @@ public sealed partial class AkkaSerializerGenerator
                 Break(entry.Value.Location, $"removed shipped entry '{key}'{usage.Of(key)}. " + (renamed is null ? "Restore the contract"
                     : AcceptIf("you only renamed the enum member", renamed, serializer)));
             }
+            else if (wire.Value != value && Explains(value, wire.Value, isCase) is { } record)
+                explained[record].Add(key);
             else if (wire.Value != value)
                 Break(WireSourceLocation(wire.Source, locations), DescribeShippedChange(serializer, value, wire, current, usage.Of(key)));
+        }
+
+        // Rows that named one record now name others, and it is not a rename. Report it once, with the rows
+        // that differ only by that name, and leave the rows of the new records to that report too.
+        var held = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var record in moved.Keys.OrderBy(record => record, StringComparer.Ordinal))
+        {
+            var rows = explained[record].OrderBy(row => row, StringComparer.Ordinal).ToArray();
+            var gone = removed.Contains(record);
+            if (!gone && rows.Length == 0)
+                continue;
+            held.UnionWith(moved[record]);
+            var (kind, name, one) = (record.Substring(0, 5), RecordOf(record), moved[record].Count == 1);
+            var names = string.Join(" and ", moved[record].Select(target => $"'{RecordOf(target)}'"));
+            var lines = string.Join(", ", rows.Select(row => $"'{row}'"));
+            Break(gone ? FirstLine(record) : WireSourceLocation(current[rows[0]].Source, locations),
+                (gone ? $"removed shipped {kind}'{name}', and {(rows.Length == 0 ? "lines that named it" : lines)} now name {names}. "
+                    : $"changed {lines} to name {names} in place of shipped {kind}'{name}', which is still in use. ") +
+                "This is not taken as a rename. No name of a nested type or enum goes on the wire, so if " + (one ? names : "each of " + names) +
+                $" has the lines that '{name}' had, write {(one ? "its" : "their")} lines and the changed lines in {serializer}{ShippedWireBaselineSuffix} " +
+                "by hand. Otherwise restore the contract");
         }
 
         foreach (var entry in unshipped)
@@ -325,9 +348,12 @@ public sealed partial class AkkaSerializerGenerator
                 Break(WireSourceLocation(wire.Source, locations),
                     $"added required '{wire.Key}' to shipped '{record}'{usage.Of(wire.Key)}. Make the field nullable or supply a constructor default");
             else if (!unshipped.TryGetValue(wire.Key, out var entry))
-                context.ReportDiagnostic(Diagnostic.Create(UnshippedWireContractOutOfDate, WireSourceLocation(wire.Source, locations),
-                    ImmutableDictionary<string, string?>.Empty.Add("serializer", serializer), serializer,
-                    $"has an unrecorded wire entry. Run 'dotnet akka-wire update', or put this line in {serializer}{UnshippedWireBaselineSuffix}: {wire.BaselineLine}"));
+            {
+                if (!held.Contains(RecordId(wire.Key)))
+                    context.ReportDiagnostic(Diagnostic.Create(UnshippedWireContractOutOfDate, WireSourceLocation(wire.Source, locations),
+                        ImmutableDictionary<string, string?>.Empty.Add("serializer", serializer), serializer,
+                        $"has an unrecorded wire entry. Run 'dotnet akka-wire update', or put this line in {serializer}{UnshippedWireBaselineSuffix}: {wire.BaselineLine}"));
+            }
             else if (wire.Value != entry.Value)
                 context.ReportDiagnostic(Diagnostic.Create(UnshippedWireContractOutOfDate, entry.Location,
                     ImmutableDictionary<string, string?>.Empty.Add("serializer", serializer), serializer,
@@ -335,6 +361,24 @@ public sealed partial class AkkaSerializerGenerator
         }
 
         return new WireComparison(compatible, released, renames);
+
+        Location FirstLine(string record) => shipped.Where(entry => RecordId(entry.Key) == record)
+            .OrderBy(entry => entry.Value.Location.SourceSpan.Start).First().Value.Location;
+
+        // The moved record whose new name alone turns the shipped value into the current one.
+        string? Explains(string value, string now, bool isCase)
+        {
+            foreach (var record in RecordIds(value).Where(moved.ContainsKey))
+            {
+                foreach (var target in moved[record])
+                {
+                    if (RenameValue(value, new Dictionary<string, string> { [record] = RecordOf(target) }, isCase) == now)
+                        return record;
+                }
+            }
+
+            return null;
+        }
     }
 
     // A shipped nested type or enum that is gone is renamed, promoted to a top-level message, or removed.
@@ -343,29 +387,97 @@ public sealed partial class AkkaSerializerGenerator
     // new record, and no row pairs A or B with anything else, then B is A renamed. Each key is first
     // renamed by the pairs already found, so a move to another namespace pairs outward from the
     // messages, whose manifests stay. Shapes play no part, so types with the same fields cannot be
-    // confused. Records are "type Name" and "enum Name".
-    private static void FindChangedRecords(Dictionary<string, BaselineEntry> shipped, Dictionary<string, WireEntry> current,
+    // confused. Records are "type Name" and "enum Name", and renames and promoted are keyed by them.
+    // Returns each record whose rows now name other records without a rename, with those records: a
+    // gone record that did not pair, and a record still in use whose rows now name new records.
+    private static Dictionary<string, SortedSet<string>> FindChangedRecords(SourceProductionContext context,
+        Dictionary<string, BaselineEntry> shipped, Dictionary<string, WireEntry> current,
         Dictionary<string, string> renames, Dictionary<string, string> promoted, HashSet<string> removed)
     {
+        var moved = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         var present = new HashSet<string>(current.Keys.Where(IsRecordRow).Select(RecordId), StringComparer.Ordinal);
         var known = new HashSet<string>(shipped.Keys.Where(IsRecordRow).Select(RecordId), StringComparer.Ordinal);
         var gone = new SortedSet<string>(known.Where(record => !present.Contains(record)), StringComparer.Ordinal);
-        if (gone.Count == 0)
-            return;
-
         var added = new HashSet<string>(present.Where(record => !known.Contains(record)), StringComparer.Ordinal);
+        if (gone.Count == 0 && added.Count == 0)
+            return moved;
+
         foreach (var row in current.Values)
         {
             if (row.Key.StartsWith("message ", StringComparison.Ordinal) && gone.Remove("type " + row.Name))
-                promoted.Add(row.Name, RecordOf(row.Key));
+                promoted.Add("type " + row.Name, RecordOf(row.Key));
         }
 
-        for (var paired = true; paired && gone.Count > 0;)
+        // A shipped row can be compared once the record its key belongs to has its current name, so each
+        // row is read once: those of every record that is not gone first, then those of each new pair.
+        var keys = new Dictionary<string, string>(promoted, StringComparer.Ordinal);
+        var rows = shipped.GroupBy(entry => RecordId(entry.Key), StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
+        var pending = new Queue<string>(rows.Keys.Where(record => !gone.Contains(record)));
+        var evidence = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        while (gone.Count > 0)
         {
-            paired = false;
-            var keys = renames.Concat(promoted).ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-            var evidence = new SortedDictionary<string, HashSet<string>>(StringComparer.Ordinal);
-            foreach (var entry in shipped)
+            while (pending.Count > 0)
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
+                foreach (var (named, names) in Pairs(rows[pending.Dequeue()]))
+                {
+                    if (!gone.Contains(named) || !added.Contains(names))
+                        continue;
+                    if (!evidence.TryGetValue(named, out var targets))
+                        evidence.Add(named, targets = new HashSet<string>(StringComparer.Ordinal));
+                    targets.Add(names);
+                }
+            }
+
+            // Pair a gone record whose rows name one new record that no other gone record's rows name.
+            var claims = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var record in gone.Where(evidence.ContainsKey))
+            {
+                foreach (var target in evidence[record].Where(added.Contains))
+                    claims[target] = claims.TryGetValue(target, out var count) ? count + 1 : 1;
+            }
+
+            var pairs = new List<(string Record, string Target)>();
+            foreach (var record in gone.Where(evidence.ContainsKey))
+            {
+                var targets = evidence[record].Where(added.Contains).Take(2).ToArray();
+                if (targets.Length == 1 && claims[targets[0]] == 1)
+                    pairs.Add((record, targets[0]));
+            }
+
+            if (pairs.Count == 0)
+                break;
+            foreach (var (record, target) in pairs)
+            {
+                renames.Add(record, RecordOf(target));
+                keys.Add(record, RecordOf(target));
+                gone.Remove(record);
+                added.Remove(target);
+                if (rows.ContainsKey(record))
+                    pending.Enqueue(record);
+            }
+        }
+
+        // A record that no surviving row names, or that rows pair with two records, is removed.
+        removed.UnionWith(gone);
+        foreach (var (named, names) in Pairs(shipped))
+        {
+            var record = keys.TryGetValue(named, out var name) ? RecordKind(named) + name : named;
+            if (record != names && (gone.Contains(named) || present.Contains(record) && added.Contains(names)))
+            {
+                if (!moved.TryGetValue(record, out var targets))
+                    moved.Add(record, targets = new SortedSet<string>(StringComparer.Ordinal));
+                targets.Add(names);
+            }
+        }
+
+        return moved;
+
+        // The record each shipped row named, with the record that the current row with the same key names there.
+        IEnumerable<(string Named, string Names)> Pairs(IEnumerable<KeyValuePair<string, BaselineEntry>> entries)
+        {
+            foreach (var entry in entries)
             {
                 if (!current.TryGetValue(RenameKey(entry.Key, keys), out var row))
                     continue;
@@ -375,28 +487,11 @@ public sealed partial class AkkaSerializerGenerator
                     continue;
                 for (var i = 0; i < named.Length; i++)
                 {
-                    if (!gone.Contains(named[i]) || !added.Contains(names[i]) || RecordKind(named[i]) != RecordKind(names[i]))
-                        continue;
-                    if (!evidence.TryGetValue(named[i], out var targets))
-                        evidence.Add(named[i], targets = new HashSet<string>(StringComparer.Ordinal));
-                    targets.Add(names[i]);
+                    if (RecordKind(named[i]) == RecordKind(names[i]))
+                        yield return (named[i], names[i]);
                 }
             }
-
-            foreach (var pair in evidence)
-            {
-                if (pair.Value.Count != 1 || evidence.Count(other => other.Value.Contains(pair.Value.First())) != 1)
-                    continue;
-                var target = pair.Value.First();
-                renames.Add(RecordOf(pair.Key), RecordOf(target));
-                gone.Remove(pair.Key);
-                added.Remove(target);
-                paired = true;
-            }
         }
-
-        // A record that no surviving row names, or that rows pair with two records, is removed.
-        removed.UnionWith(gone);
     }
 
     private static bool IsRecordRow(string key) =>
@@ -417,7 +512,7 @@ public sealed partial class AkkaSerializerGenerator
 
     private static string RenameKey(string key, Dictionary<string, string> renames)
     {
-        if (renames.Count == 0 || !renames.TryGetValue(RecordOf(key), out var name))
+        if (renames.Count == 0 || !renames.TryGetValue(RecordId(key), out var name))
             return key;
         var start = key.IndexOf(' ') + 1;
         return key.Substring(0, start) + name + key.Substring(start + RecordOf(key).Length);
@@ -428,13 +523,17 @@ public sealed partial class AkkaSerializerGenerator
     {
         foreach (var rename in renames)
         {
-            for (var start = value.IndexOf(rename.Key, StringComparison.Ordinal); start >= 0;
-                 start = value.IndexOf(rename.Key, start + 1, StringComparison.Ordinal))
+            var (old, isEnum) = (rename.Key.Substring(5), rename.Key.StartsWith("enum ", StringComparison.Ordinal));
+            for (var start = value.IndexOf(old, StringComparison.Ordinal); start >= 0;
+                 start = value.IndexOf(old, start + 1, StringComparison.Ordinal))
             {
-                var end = start + rename.Key.Length;
-                var opens = start == 0 ? isCase : value[start - 1] is '<' or ',';
+                var end = start + old.Length;
+                var opens = start == 0 ? isCase && !isEnum
+                    : value[start - 1] is '<' or ',' && !Follows(isEnum ? "Type<" : "Enum<");
                 if (opens && (end == value.Length || value[end] is '>' or ',' or ':'))
                     value = value.Substring(0, start) + rename.Value + value.Substring(end);
+
+                bool Follows(string prefix) => start >= prefix.Length && string.CompareOrdinal(value, start - prefix.Length, prefix, 0, prefix.Length) == 0;
             }
         }
 
