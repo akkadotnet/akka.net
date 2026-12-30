@@ -2660,7 +2660,10 @@ namespace Akka.Streams.Implementation.Fusing
                 _mapFunc = stage._mapFunc;
             }
 
-            protected override ValueTask<TOut> Invoke(TIn message) => new(_mapFunc(message));
+            // Existing deciders may match on the type of this exception. The ValueTask constructor would throw an
+            // ArgumentNullException instead.
+            protected override ValueTask<TOut> Invoke(TIn message)
+                => new(_mapFunc(message) ?? throw new NullReferenceException("The function passed to SelectAsync returned null instead of a task"));
 
             // A task that had already failed is reported with its AggregateException, one that fails later with the
             // exception that awaiting it throws. Existing deciders may depend on it.

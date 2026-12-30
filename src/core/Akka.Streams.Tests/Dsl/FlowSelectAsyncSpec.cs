@@ -729,6 +729,25 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+        // ValueTask is a struct, so this only concerns the Task version, which FlowSelectValueTaskAsyncSpec does not replace
+        [Fact]
+        public async Task A_Flow_with_SelectAsync_must_pass_a_NullReferenceException_to_the_decider_when_the_function_returns_no_task()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var probe = Source.From(Enumerable.Range(1, 3))
+                    .SelectAsync(4, n => n == 2 ? null : Task.FromResult(n))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(
+                        cause => cause is NullReferenceException ? Directive.Resume : Directive.Stop))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(3);
+                await probe.ExpectNextAsync(1);
+                await probe.ExpectNextAsync(3);
+                await probe.ExpectCompleteAsync();
+            }, Materializer);
+        }
+
         [Fact]
         public async Task A_Flow_with_SelectAsync_must_resume_when_task_is_completed_with_null()
         {

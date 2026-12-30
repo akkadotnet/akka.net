@@ -805,6 +805,33 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+        // ValueTask is a struct, so this only concerns the Task version, which UnfoldResourceValueTaskAsyncSourceSpec does not replace
+        [Fact]
+        public async Task A_UnfoldResourceAsyncSource_must_pass_a_NullReferenceException_to_the_decider_when_read_returns_no_task()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var reads = 0;
+                var probe = Source.UnfoldResourceAsync<int, string>(
+                        () => Task.FromResult("resource"),
+                        _ => ++reads switch
+                        {
+                            2 => null,
+                            4 => Task.FromResult(Option<int>.None),
+                            _ => Task.FromResult<Option<int>>(reads)
+                        },
+                        _ => Task.FromResult(Done.Instance))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(
+                        cause => cause is NullReferenceException ? Directive.Resume : Directive.Stop))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(3);
+                await probe.ExpectNextAsync(1);
+                await probe.ExpectNextAsync(3);
+                await probe.ExpectCompleteAsync();
+            }, Materializer);
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
