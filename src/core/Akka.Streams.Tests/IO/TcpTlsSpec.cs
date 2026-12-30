@@ -105,8 +105,7 @@ namespace Akka.Streams.Tests.IO
                     .ToMaterialized(Sink.Ignore<ReadOnlySequence<byte>>(), Keep.Left)
                     .Run(Materializer);
 
-                var connectionFailure = await CaptureConnectionFailureAsync(connectTask);
-                connectionFailure.Flatten().InnerExceptions.Should().Contain(exception => exception is StreamTcpException);
+                await CaptureConnectionFailureAsync(connectTask);
                 inputQueue.Complete();
             }
             finally
@@ -270,20 +269,8 @@ namespace Akka.Streams.Tests.IO
                 .Run(Materializer);
 
             using var stalledPeer = await accepted.AsTask().WaitAsync(TestTimeout);
-            AggregateException? connectionFailure = null;
-            try
-            {
-                await outgoing.WaitAsync(TestTimeout);
-            }
-            catch (AggregateException exception)
-            {
-                connectionFailure = exception;
-            }
-
-            connectionFailure.Should().NotBeNull();
-            connectionFailure!.Flatten().InnerExceptions.Any(exception =>
-                    exception is StreamTcpException streamException && streamException.InnerException is TimeoutException)
-                .Should().BeTrue();
+            var connectionFailure = await CaptureConnectionFailureAsync(outgoing);
+            connectionFailure.InnerException.Should().BeAssignableTo<TimeoutException>();
             inputQueue.Complete();
         }
 
@@ -305,8 +292,7 @@ namespace Akka.Streams.Tests.IO
 
             using var stalledPeer = await accepted.AsTask().WaitAsync(TestTimeout);
             killSwitch.Shutdown();
-            var connectionFailure = await CaptureConnectionFailureAsync(outgoing);
-            connectionFailure.Flatten().InnerExceptions.Should().Contain(exception => exception is StreamTcpException);
+            await CaptureConnectionFailureAsync(outgoing);
 
             var peerClosed = false;
             var readBuffer = new byte[4096];
@@ -341,13 +327,14 @@ namespace Akka.Streams.Tests.IO
                 .WithMessage("Connection failed*");
         }
 
-        private static async Task<AggregateException> CaptureConnectionFailureAsync(Task connectionTask)
+        // Returns the StreamTcpException the connection task fails with. Any other outcome fails the test.
+        private static async Task<StreamTcpException> CaptureConnectionFailureAsync(Task connectionTask)
         {
             try
             {
                 await connectionTask.WaitAsync(TestTimeout);
             }
-            catch (AggregateException exception)
+            catch (StreamTcpException exception)
             {
                 return exception;
             }

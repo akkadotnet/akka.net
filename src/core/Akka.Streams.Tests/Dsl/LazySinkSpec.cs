@@ -199,15 +199,12 @@ namespace Akka.Streams.Tests.Dsl
                 var task = Source.Single("whatever")
                     .RunWith(Sink.LazyInitAsync(() => Task.FromResult(Sink.FromGraph(new FailingInnerMat(matFail)))), Materializer);
 
-                try
-                {
-                    task.Wait(TimeSpan.FromSeconds(1));
-                }
-                catch (AggregateException) { }
+                Action wait = () => task.Wait(TimeSpan.FromSeconds(1));
+                wait.Should().Throw<AggregateException>();
 
                 task.IsFaulted.ShouldBe(true);
                 task.Exception.ShouldNotBe(null);
-                task.Exception.Flatten().InnerException.Should().BeEquivalentTo(matFail);
+                task.Exception.InnerExceptions.Should().ContainSingle().Which.Should().BeSameAs(matFail);
                 return Task.CompletedTask;
             }, Materializer);
         }

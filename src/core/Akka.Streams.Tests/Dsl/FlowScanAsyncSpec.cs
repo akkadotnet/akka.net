@@ -153,7 +153,7 @@ namespace Akka.Streams.Tests.Dsl
             var expected = new TestException("boom");
             var elements = new[] { -1 };
 
-            WhenFailedTask(elements, 0, expected).ExpectError().InnerException.ShouldBe(expected);
+            WhenFailedTask(elements, 0, expected).ExpectError().ShouldBe(expected);
         }
 
         [Fact]

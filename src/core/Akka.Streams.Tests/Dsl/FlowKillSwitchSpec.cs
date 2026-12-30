@@ -540,6 +540,27 @@ namespace Akka.Streams.Tests.Dsl
         }
 
         [Fact]
+        public async Task A_UniqueKillSwitch_aborted_with_an_AggregateException_must_fail_with_that_AggregateException()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var ((upstream, killSwitch), last) = this.SourceProbe<int>()
+                    .ViaMaterialized(KillSwitches.Single<int>(), Keep.Both)
+                    .ToMaterialized(Sink.Last<int>(), Keep.Both)
+                    .Run(Materializer);
+
+                await upstream.SendNextAsync(1);
+
+                // the reason is passed on as it is, not replaced by the exception inside it
+                var reason = new AggregateException(new TestException("Abort"));
+                killSwitch.Abort(reason);
+
+                await upstream.ExpectCancellationAsync();
+                await AssertFailedWithAsync(last, reason);
+            }, Materializer);
+        }
+
+        [Fact]
         public async Task A_UniqueKillSwitch_aborted_immediately_on_materialization_must_fail_with_the_abort_reason()
         {
             await this.AssertAllStagesStoppedAsync(async () =>

@@ -94,9 +94,32 @@ public class ResultSpec
         var result = Result.FromTask(task);
         
         result.IsSuccess.Should().BeFalse();
-        result.Exception.Should().NotBeNull();
+        result.Exception.Should().BeOfType<TestException>();
+    }
+
+    [Fact(DisplayName = "Result.FromTask with task faulted with several exceptions should return the AggregateException")]
+    public void FaultedTaskWithSeveralExceptionsResult()
+    {
+        var first = new TestException("first");
+        var second = new TestException("second");
+        var tcs = new TaskCompletionSource<int>();
+        tcs.SetException(new Exception[] { first, second });
+
+        var result = Result.FromTask(tcs.Task);
+
+        result.IsSuccess.Should().BeFalse();
         result.Exception.Should().BeOfType<AggregateException>()
-            .Which.InnerException.Should().BeOfType<TestException>();
+            .Which.InnerExceptions.Should().Equal(first, second);
+    }
+
+    [Fact(DisplayName = "Result.FromTask with task faulted with an AggregateException should return that AggregateException")]
+    public void FaultedWithAggregateTaskResult()
+    {
+        var thrown = new AggregateException(new TestException("BOOM"));
+        var result = Result.FromTask(Task.FromException<int>(thrown));
+
+        result.IsSuccess.Should().BeFalse();
+        result.Exception.Should().BeSameAs(thrown);
     }
     
     [Fact(DisplayName = "Result.FromTask with cancelled task should return failed")]

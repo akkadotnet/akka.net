@@ -9,6 +9,7 @@ using System;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Akka.Streams.Stage;
+using Akka.Util.Internal;
 
 #nullable enable
 
@@ -143,7 +144,7 @@ namespace Akka.Streams.Implementation
 
         private void OnWriteReady(Task<bool> t)
         {
-            if (t.Exception is { } failure) _onWriteFailed(failure);
+            if (t.Exception is { } failure) _onWriteFailed(failure.UnwrapSingle());
             else if (t.IsCanceled)
                 _onWriteFailed(new TaskCanceledException(t));
             else _onWriteAvailable(t.Result);

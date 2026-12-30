@@ -175,8 +175,7 @@ namespace Akka.Streams.Tests.Dsl
                 var sourceSub = await sourceProbe.ExpectSubscriptionAsync();
                 await sourceSub.ExpectRequestAsync(1);
                 sourceSub.SendNext(0);
-                var error = flowprobe.Request(1).ExpectError().As<AggregateException>();
-                error.Flatten().InnerException.Should().Be(Ex);
+                flowprobe.Request(1).ExpectError().Should().BeSameAs(Ex);
             }, Materializer);
         }
 
@@ -232,8 +231,7 @@ namespace Akka.Streams.Tests.Dsl
                     () =>
                     {
                         var probe = RunLazyFlowUnobservedReproAsync();
-                        var error = probe.Request(1).ExpectError().As<AggregateException>();
-                        error.Flatten().InnerExceptions.Should().ContainSingle(e => ReferenceEquals(e, Ex));
+                        probe.Request(1).ExpectError().Should().BeSameAs(Ex);
                         return Task.CompletedTask;
                     },
                     aggregate => aggregate.InnerExceptions.Any(e => ReferenceEquals(e, Ex)),

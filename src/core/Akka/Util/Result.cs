@@ -7,6 +7,7 @@
 
 using System;
 using System.Threading.Tasks;
+using Akka.Util.Internal;
 #nullable enable
 
 namespace Akka.Util
@@ -61,13 +62,24 @@ namespace Akka.Util
             return new Result<T>(exception);
         }
         
+        /// <summary>
+        /// Creates a <see cref="Result{T}"/> from a completed task.
+        /// </summary>
+        /// <remarks>
+        /// A faulted task gives a failure with the exception the task failed with, not the
+        /// <see cref="AggregateException"/> that wraps it. When the task holds more than one exception,
+        /// the failure is the <see cref="AggregateException"/>. A cancelled task gives a failure with the
+        /// exception that awaiting it throws.
+        /// </remarks>
+        /// <param name="task">A completed task.</param>
+        /// <exception cref="ArgumentException">The task is not completed.</exception>
         public static Result<T> FromTask<T>(Task<T> task)
         {
             if(!task.IsCompleted)
                 throw new ArgumentException("Task is not completed. Result.FromTask only accepts completed tasks.", nameof(task));
             
             if(task.Exception is not null)
-                return new Result<T>(task.Exception);
+                return new Result<T>(task.Exception.UnwrapSingle());
             
             if (task is { IsCanceled: true, Exception: null })
             {

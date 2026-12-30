@@ -145,8 +145,9 @@ namespace Akka.Streams.Tests.Dsl
                 probe.ExpectMsgAllOf(new[] { 1, 2 });
 
                 var ex = p.Invoking(t => t.Wait(TimeSpan.FromSeconds(1))).Should().Throw<AggregateException>().Which;
-                ex.Flatten().InnerException.Should().BeOfType<TestException>();
-                ex.Flatten().InnerException.Message.Should().Be("err2");
+                ex.InnerExceptions.Should().ContainSingle()
+                    .Which.Should().BeOfType<TestException>()
+                    .Which.Message.Should().Be("err2");
 
                 p.IsCompleted.Should().BeTrue();
             }, Materializer);

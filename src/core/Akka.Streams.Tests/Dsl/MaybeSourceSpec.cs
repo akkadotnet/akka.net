@@ -141,13 +141,11 @@ namespace Akka.Streams.Tests.Dsl
                     .Run(_materializer);
 
                 // external cancellation
-                neverPromise.TrySetException(new TestException("Boom")).Should().BeTrue();
+                var boom = new TestException("Boom");
+                neverPromise.TrySetException(boom).Should().BeTrue();
 
-                Invoking(() => counterFuture.Wait(3.Seconds()))
-                    .Should().Throw<AggregateException>()
-                    .WithInnerException<AggregateException>()
-                    .WithInnerException<TestException>()
-                    .WithMessage("Boom");
+                Invoking(() => counterFuture.Wait(3.Seconds())).Should().Throw<AggregateException>();
+                counterFuture.Exception!.InnerExceptions.Should().ContainSingle().Which.Should().BeSameAs(boom);
                 return Task.CompletedTask;
             }, _materializer);
         }
