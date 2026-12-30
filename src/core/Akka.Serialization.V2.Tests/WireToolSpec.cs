@@ -47,7 +47,7 @@ public sealed class WireToolSpec : IDisposable
     private string Reading => Path.Combine(Contracts, "Metrics.ReadingSerializer.WireFormat.");
 
     private void Run(string command, string? selector = null, bool enabled = true, bool noWarn = false, string? against = null,
-        string source = Source, bool warningsAsErrors = false)
+        string source = Source, bool warningsAsErrors = false, bool requireAll = false)
     {
         var options = GeneratorTestHarness.ParseOptions;
         var compilation = CSharpCompilation.Create("TestProject",
@@ -67,7 +67,7 @@ public sealed class WireToolSpec : IDisposable
         var driver = CSharpGeneratorDriver.Create([new AkkaSerializerGenerator().AsSourceGenerator()], parseOptions: options);
         var project = new WireProject(compilation, driver, files, enabled);
         var token = TestContext.Current.CancellationToken;
-        var changes = WireTool.PrepareChanges(project, _root.FullName, command, selector, token, against);
+        var changes = WireTool.PrepareChanges(project, _root.FullName, command, selector, token, against, requireAll);
         BaselineChange.Apply(changes, files, false, token);
     }
 
@@ -118,6 +118,17 @@ public sealed class WireToolSpec : IDisposable
         Directory.GetFiles(Contracts).Should().HaveCount(2);
         Run("check");
         Assert.Throws<InvalidOperationException>(() => Run("check", "130002")).Message.Should().Contain("untracked");
+    }
+
+    [Fact(DisplayName = "Should require every generated serializer to be tracked when checking all contracts")]
+    public void Should_RejectUntrackedSerializers_When_CheckingAllContracts()
+    {
+        Run("init", "130001");
+        Run("check");
+        Assert.Throws<InvalidOperationException>(() => Run("check", requireAll: true))
+            .Message.Should().Contain("Metrics.ReadingSerializer").And.Contain("init --serializer 130002");
+        Run("init", "130002");
+        Run("check", requireAll: true);
     }
 
     [Fact(DisplayName = "Should review only selected pending changes when another serializer is also stale")]
@@ -321,6 +332,9 @@ public sealed class WireToolSpec : IDisposable
 
     [Theory(DisplayName = "Should reject invalid arguments before starting MSBuild")]
     [InlineData("check --dry-run")]
+    [InlineData("check --all --serializer 130001")]
+    [InlineData("check --all --all")]
+    [InlineData("update --all")]
     [InlineData("check --against")]
     [InlineData("check --against Released --serializer 130001")]
     [InlineData("update --against Released")]

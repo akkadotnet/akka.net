@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading.Tasks;
 using Akka.Streams.Dsl;
@@ -32,11 +33,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             duration = duration ?? TimeSpan.FromSeconds(5);
 
-            var t = source.Scan(0, (i, i1) => i + i1).RunAggregate(new List<int>(), (list, i) =>
-            {
-                list.Add(i);
-                return list;
-            }, Materializer);
+            var t = source.Scan(0, (i, i1) => i + i1).RunAggregate(ImmutableList<int>.Empty, (list, i) => list.Add(i), Materializer);
 
             t.Wait(duration.Value).Should().BeTrue();
             return t.Result;

@@ -18,8 +18,10 @@ serializers, choose one with `--serializer ID`. At release, review the entries a
 `dotnet akka-wire promote` to protect the published contract.
 
 Preview new fields with `dotnet akka-wire update --dry-run`, then run `dotnet akka-wire update`
-to record compatible changes. Use `dotnet akka-wire check` to verify the result. In CI, add
-`--against DIRECTORY` to compare with a trusted copy of the previous release's wire contracts.
+to record compatible changes. Use `dotnet akka-wire check` to verify tracked serializers.
+Use `dotnet akka-wire check --all` to require a baseline for every generated serializer in
+the project. In CI, add `--against DIRECTORY` to compare with a trusted copy of the previous
+release's wire contracts.
 
 Run `dotnet akka-wire --help` for all options. Only inspect trusted projects because the tool
 executes their build targets and source generators.

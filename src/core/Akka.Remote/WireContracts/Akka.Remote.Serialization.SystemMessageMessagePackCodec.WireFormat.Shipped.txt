@@ -1,0 +1,27 @@
+# V2 wire contract from 1.6.0-rc.1.
+serializer-id = 62
+message a = Akka.Remote.Serialization.CreateWire: map
+field a 1 = Cause: Formatter<Akka.Remote.Serialization.ExceptionMessagePackFormatter> nullable optional
+message b = Akka.Remote.Serialization.RecreateWire: map
+field b 1 = Cause: Formatter<Akka.Remote.Serialization.ExceptionMessagePackFormatter> nullable optional
+message c = Akka.Remote.Serialization.SuspendWire: map
+message d = Akka.Remote.Serialization.ResumeWire: map
+field d 1 = Cause: Formatter<Akka.Remote.Serialization.ExceptionMessagePackFormatter> nullable optional
+message e = Akka.Remote.Serialization.TerminateWire: map
+message f = Akka.Remote.Serialization.SuperviseWire: map
+field f 1 = Child: String reject-null required
+field f 2 = Async: Boolean required
+message g = Akka.Remote.Serialization.WatchWire: map
+field g 1 = Watchee: String reject-null required
+field g 2 = Watcher: String reject-null required
+message h = Akka.Remote.Serialization.UnwatchWire: map
+field h 1 = Watchee: String reject-null required
+field h 2 = Watcher: String reject-null required
+message i = Akka.Remote.Serialization.FailedWire: map
+field i 1 = Child: String reject-null required
+field i 2 = Cause: Formatter<Akka.Remote.Serialization.ExceptionMessagePackFormatter> nullable optional
+field i 3 = Uid: Int64 required
+message j = Akka.Remote.Serialization.DeathWatchNotificationWire: map
+field j 1 = Actor: String reject-null required
+field j 2 = ExistenceConfirmed: Boolean required
+field j 3 = AddressTerminated: Boolean required

@@ -15,6 +15,7 @@ using Akka.Streams.Dsl.Internal;
 using Akka.Streams.Stage;
 using Akka.Streams.Supervision;
 using Akka.Util;
+using IActorRef = Akka.Actor.IActorRef;
 
 // ReSharper disable UnusedMember.Global
 
@@ -25,6 +26,52 @@ namespace Akka.Streams.Dsl
     /// </summary>
     public static class SubFlowOperations
     {
+        /// <summary>
+        /// Connects a flow to each substream, like <see cref="SubFlow{TOut,TMat,TClosed}.Via{T2,TMat2}"/>, but returns a
+        /// <see cref="SubFlow{TOut,TMat,TClosed}"/>, so that further operators can be added without a cast.
+        /// The materialized value of <paramref name="via"/> is discarded.
+        /// </summary>
+        /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
+        /// <typeparam name="TOut2">The element type emitted by the connected flow.</typeparam>
+        /// <typeparam name="TMat">The materialized value type retained by the subflow.</typeparam>
+        /// <typeparam name="TMat2">The materialized value type of the connected flow.</typeparam>
+        /// <typeparam name="TClosed">The type returned when this subflow is connected to a sink.</typeparam>
+        /// <param name="flow">The subflow to extend with this operation.</param>
+        /// <param name="via">The flow applied to each substream.</param>
+        public static SubFlow<TOut2, TMat, TClosed> ViaSubFlow<TOut, TOut2, TMat, TMat2, TClosed>(this SubFlow<TOut, TMat, TClosed> flow, IGraph<FlowShape<TOut, TOut2>, TMat2> via) =>
+            (SubFlow<TOut2, TMat, TClosed>)flow.Via(via);
+
+        /// <summary>
+        /// Flattens the substreams back into the <see cref="Source{TOut,TMat}"/> they were created from, by merging them.
+        /// Unlike <see cref="SubFlow{TOut,TMat,TClosed}.MergeSubstreams"/>, the result can be used without a cast.
+        /// </summary>
+        /// <remarks>
+        /// Use a <paramref name="parallelism"/> of 1 to concatenate the substreams. See <see cref="SubFlow{TOut,TMat,TClosed}.ConcatSubstream"/>
+        /// for why that can lead to deadlock after a GroupBy.
+        /// </remarks>
+        /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
+        /// <typeparam name="TMat">The materialized value type of the source.</typeparam>
+        /// <param name="flow">A subflow that was created from a source.</param>
+        /// <param name="parallelism">The maximum number of substreams run concurrently. Unlimited by default.</param>
+        public static Source<TOut, TMat> MergeToSource<TOut, TMat>(this SubFlow<TOut, TMat, IRunnableGraph<TMat>> flow, int parallelism = int.MaxValue) =>
+            (Source<TOut, TMat>)flow.MergeSubstreamsWithParallelism(parallelism);
+
+        /// <summary>
+        /// Flattens the substreams back into the <see cref="Flow{TIn,TOut,TMat}"/> they were created from, by merging them.
+        /// Unlike <see cref="SubFlow{TOut,TMat,TClosed}.MergeSubstreams"/>, the result can be used without a cast.
+        /// </summary>
+        /// <remarks>
+        /// Use a <paramref name="parallelism"/> of 1 to concatenate the substreams. See <see cref="SubFlow{TOut,TMat,TClosed}.ConcatSubstream"/>
+        /// for why that can lead to deadlock after a GroupBy.
+        /// </remarks>
+        /// <typeparam name="TIn">The input element type of the flow.</typeparam>
+        /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
+        /// <typeparam name="TMat">The materialized value type of the flow.</typeparam>
+        /// <param name="flow">A subflow that was created from a flow.</param>
+        /// <param name="parallelism">The maximum number of substreams run concurrently. Unlimited by default.</param>
+        public static Flow<TIn, TOut, TMat> MergeToFlow<TIn, TOut, TMat>(this SubFlow<TOut, TMat, Sink<TIn, TMat>> flow, int parallelism = int.MaxValue) =>
+            (Flow<TIn, TOut, TMat>)flow.MergeSubstreamsWithParallelism(parallelism);
+
         /// <summary>
         /// Recover allows to send last element on failure and gracefully complete the stream
         /// Since the underlying failure signal onError arrives out-of-band, it might jump over existing elements.
@@ -181,7 +228,7 @@ namespace Akka.Streams.Dsl
         /// operations (such as `Log`, or emitting metrics), for each element without having to modify it.
         /// </para>
         /// <para>
-        /// For logging signals (elements, completion, error) consider using the <see cref="Log{TOut,TMat,TClosed}"/> stage instead,
+        /// For logging signals (elements, completion, error) consider using the <see cref="Log{TOut,TMat,TClosed}(SubFlow{TOut, TMat, TClosed}, string, Func{TOut, object}, ILoggingAdapter)"/> stage instead,
         /// along with appropriate <see cref="Attributes.LogLevels"/>.
         /// </para>
         /// <para>
@@ -191,7 +238,6 @@ namespace Akka.Streams.Dsl
         /// <para>Backpressures when downstream backpressures</para>
         /// <para>Completes when upstream completes</para>
         /// <para>Cancels when downstream cancels</para>
-        /// <para>The current built-in <c>SubFlowImpl</c> delegates this operation through <c>ViaMaterialized</c>, which throws <see cref="NotImplementedException"/>. Other <see cref="SubFlow{TOut,TMat,TClosed}"/> implementations may support it.</para>
         /// </summary>
         /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
         /// <typeparam name="TMat">The materialized value type retained by the subflow.</typeparam>
@@ -859,6 +905,32 @@ namespace Akka.Streams.Dsl
         /// <param name="costFn">Returns the weight of each element.</param>
         public static SubFlow<IEnumerable<TOut>, TMat, TClosed> GroupedWeightedWithin<TOut, TMat, TClosed>(this SubFlow<TOut, TMat, TClosed> flow, long maxWeight, int maxNumber, TimeSpan interval, Func<TOut, long> costFn) => 
             (SubFlow<IEnumerable<TOut>, TMat, TClosed>)InternalFlowOperations.GroupedWeightedWithin(flow, maxWeight, maxNumber, interval, costFn);
+
+        /// <summary>
+        /// Chunk up this stream into groups of elements received within a time window,
+        /// or limited by the weight of the elements, whatever happens first.
+        /// Empty groups will not be emitted if no elements are received from upstream.
+        /// The last group before end-of-stream will contain the buffered elements
+        /// since the previously emitted group.
+        /// <para>
+        /// <paramref name="maxWeight" /> must be positive, and <paramref name="interval"/> must be greater than 0 seconds, 
+        /// otherwise <see cref="ArgumentException"/> is thrown.
+        /// </para>
+        /// A single element whose weight exceeds <paramref name="maxWeight"/> can still be emitted in its own group.
+        /// <para>Emits when the configured time elapses since the last group has been emitted or weight limit reached</para>
+        /// <para>Backpressures when downstream backpressures, and buffered group(+ pending element) weighs more than `maxWeight`</para>
+        /// <para>Completes when upstream completes(emits last group)</para>
+        /// <para>Cancels when downstream completes</para>
+        /// </summary>
+        /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
+        /// <typeparam name="TMat">The materialized value type retained by the subflow.</typeparam>
+        /// <typeparam name="TClosed">The type returned when this subflow is connected to a sink.</typeparam>
+        /// <param name="flow">The subflow to extend with this operation.</param>
+        /// <param name="maxWeight">The group weight threshold; a single element heavier than this threshold is emitted in its own group.</param>
+        /// <param name="interval">The maximum time interval before a group is emitted.</param>
+        /// <param name="costFn">Returns the weight of each element.</param>
+        public static SubFlow<IEnumerable<TOut>, TMat, TClosed> GroupedWeightedWithin<TOut, TMat, TClosed>(this SubFlow<TOut, TMat, TClosed> flow, long maxWeight, TimeSpan interval, Func<TOut, long> costFn) =>
+            (SubFlow<IEnumerable<TOut>, TMat, TClosed>)InternalFlowOperations.GroupedWeightedWithin(flow, maxWeight, interval, costFn);
 
         /// <summary>
         /// Shifts elements emission in time by a specified amount. It allows to store elements
@@ -1735,6 +1807,33 @@ namespace Akka.Streams.Dsl
         }
 
         /// <summary>
+        /// Logs elements flowing through the stream as well as completion and erroring.
+        /// 
+        /// Element and completion signals are logged on the given <paramref name="logLevel"/>, and errors are logged on Error level.
+        /// A custom <see cref="Attributes.LogLevels"/> attribute on the given Flow takes precedence over <paramref name="logLevel"/>.
+        /// <para>
+        /// Emits when the mapping function returns an element
+        /// </para>
+        /// Backpressures when downstream backpressures
+        /// <para>
+        /// Completes when upstream completes
+        /// </para>
+        /// Cancels when downstream cancels
+        /// </summary>
+        /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
+        /// <typeparam name="TMat">The materialized value type retained by the subflow.</typeparam>
+        /// <typeparam name="TClosed">The type returned when this subflow is connected to a sink.</typeparam>
+        /// <param name="flow">The subflow to extend with this operation.</param>
+        /// <param name="name">The name included in log messages.</param>
+        /// <param name="extract">Selects the value included in log messages, or null to log the element itself.</param>
+        /// <param name="log">The logger used to write stream events, or null to use the logger of the stage.</param>
+        /// <param name="logLevel">The level used to log element and completion signals.</param>
+        public static SubFlow<TOut, TMat, TClosed> Log<TOut, TMat, TClosed>(this SubFlow<TOut, TMat, TClosed> flow, string name, Func<TOut, object> extract, ILoggingAdapter log, LogLevel logLevel)
+        {
+            return (SubFlow<TOut, TMat, TClosed>)InternalFlowOperations.Log(flow, name, extract, log, logLevel);
+        }
+
+        /// <summary>
         /// Combine the elements of current flow and the given <see cref="Source{TOut,TMat}"/> into a stream of tuples.
         /// <para>
         /// Emits when all of the inputs has an element available
@@ -2063,5 +2162,53 @@ namespace Akka.Streams.Dsl
         /// <param name="secondary">The source used if the primary subflow completes without emitting an element.</param>
         public static SubFlow<T, TMat, TClosed> OrElse<T, TMat, TClosed>(this SubFlow<T, TMat, TClosed> flow, IGraph<SourceShape<T>, TMat> secondary)
             => (SubFlow<T, TMat, TClosed>)InternalFlowOperations.OrElse(flow, secondary);
+
+        /// <summary>
+        /// The operator fails with an <see cref="WatchedActorTerminatedException"/> if the target actor is terminated.
+        /// Each substream watches the actor separately.
+        /// 
+        /// '''Emits when''' upstream emits 
+        /// '''Backpressures when''' downstream backpressures 
+        /// '''Completes when''' upstream completes 
+        /// '''Fails when''' the watched actor terminates 
+        /// '''Cancels when''' downstream cancels
+        /// </summary>
+        /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
+        /// <typeparam name="TMat">The materialized value type retained by the subflow.</typeparam>
+        /// <typeparam name="TClosed">The type returned when this subflow is connected to a sink.</typeparam>
+        /// <param name="flow">The subflow to extend with this operation.</param>
+        /// <param name="actorRef">The actor to watch.</param>
+        public static SubFlow<TOut, TMat, TClosed> Watch<TOut, TMat, TClosed>(this SubFlow<TOut, TMat, TClosed> flow, IActorRef actorRef)
+            => (SubFlow<TOut, TMat, TClosed>)InternalFlowOperations.Watch(flow, actorRef);
+
+        /// <summary>
+        /// Repeats the previous element of each substream until it's replaced by a new value.
+        /// </summary>
+        /// <remarks>
+        /// This is designed to allow fan-in stages where output from one of the sources is intermittent / infrequent
+        /// and users just want the previous value to be reused.
+        /// </remarks>
+        /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
+        /// <typeparam name="TMat">The materialized value type retained by the subflow.</typeparam>
+        /// <typeparam name="TClosed">The type returned when this subflow is connected to a sink.</typeparam>
+        /// <param name="flow">The subflow to extend with this operation.</param>
+        public static SubFlow<TOut, TMat, TClosed> RepeatPrevious<TOut, TMat, TClosed>(this SubFlow<TOut, TMat, TClosed> flow)
+            => (SubFlow<TOut, TMat, TClosed>)flow.Via(new ReuseLatest<TOut>());
+
+        /// <summary>
+        /// Repeats the previous element of each substream until it's replaced by a new value.
+        /// </summary>
+        /// <remarks>
+        /// This is designed to allow fan-in stages where output from one of the sources is intermittent / infrequent
+        /// and users just want the previous value to be reused.
+        /// </remarks>
+        /// <typeparam name="TOut">The element type carried by the subflow.</typeparam>
+        /// <typeparam name="TMat">The materialized value type retained by the subflow.</typeparam>
+        /// <typeparam name="TClosed">The type returned when this subflow is connected to a sink.</typeparam>
+        /// <param name="flow">The subflow to extend with this operation.</param>
+        /// <param name="onItemChanged">Called with the previous and the new value when the repeated value is being replaced.
+        /// This is used for things like calling <see cref="IDisposable.Dispose"/> on the previous value.</param>
+        public static SubFlow<TOut, TMat, TClosed> RepeatPrevious<TOut, TMat, TClosed>(this SubFlow<TOut, TMat, TClosed> flow, Action<TOut, TOut> onItemChanged)
+            => (SubFlow<TOut, TMat, TClosed>)flow.Via(new ReuseLatest<TOut>(onItemChanged));
     }
 }

@@ -27,6 +27,8 @@ Akka.Analyzer is a [Roslyn Analysis and Code Fix](https://learn.microsoft.com/en
 | [AK2003](xref:AK2003) | `ReceiveActor.Receive` message handler must not be a void async delegate.                             | Error    | API Usage    |
 | [AK2004](xref:AK2004) | `IDslActor.Receive` message handler delegate must not be a void async delegate. Use `ReceiveAsync` instead. | Error    | API Usage    |
 | [AK2005](xref:AK2005) | `ReceivePersistentActor.Command` message handler delegate must not be a void async delegate. Use `ReceiveAsync` instead. | Error    | API Usage    |
+| [AK2006](xref:AK2006) | `ISystemMessage` must not be handled inside `ActorRefBase.TellInternal()`. | Error    | API Usage    |
+| [AK2007](xref:AK2007) | Akka.Streams `Aggregate` stages must use an immutable collection as their initial state. | Warning  | API Usage    |
 
 ## Deprecated Rules
 

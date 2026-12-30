@@ -44,22 +44,14 @@ function Assert-BaselineText([string]$File, [string]$Expected) {
     }
 }
 
-# A generator sees only the current checkout. Compare StreamRefs against the
+# A generator sees only the current checkout. Compare each project with the
 # target parent of the PR merge too, so replacing both code and Shipped fails.
-function Test-StreamRefsContract([string]$Revision) {
-    $project = 'src/core/Akka.Streams/Akka.Streams.csproj'
-    $contracts = 'src/core/Akka.Streams/WireContracts'
+function Test-ProjectContracts([string]$Contracts, [string]$Revision) {
+    $directory = Split-Path $Contracts -Parent
+    $project = Join-Path $directory "$(Split-Path $directory -Leaf).csproj"
     $check = @('run', '--no-build', '-c', 'Release', '--project', 'src/core/Akka.Serialization.Tools',
-               '--', 'check', $project)
+               '--', 'check', $project, '--all')
     if (!$Revision) {
-        Invoke-WireBuildTest $check -Contains 'Wire contracts verified.'
-        return
-    }
-
-    $tree = git ls-tree --name-only $Revision -- $contracts
-    if ($LASTEXITCODE -ne 0) { throw "Cannot read comparison revision $Revision" }
-    if (!$tree) {
-        # Initial enrollment. The target branch does not have a contract yet.
         Invoke-WireBuildTest $check -Contains 'Wire contracts verified.'
         return
     }
@@ -68,10 +60,14 @@ function Test-StreamRefsContract([string]$Revision) {
     try {
         $archive = Join-Path $scratch.FullName 'Shipped.zip'
         $released = Join-Path $scratch.FullName 'Released'
-        git archive --format=zip --output=$archive "${Revision}:$contracts"
+        git archive --format=zip --output=$archive "${Revision}:$Contracts"
         if ($LASTEXITCODE -ne 0) { throw "Cannot export released contracts from $Revision" }
         Expand-Archive -Path $archive -DestinationPath $released
-        Invoke-WireBuildTest ($check + @('--against', $released)) -Contains 'Wire contracts verified.'
+        # A newly enrolled project may have only Unshipped rows until its first release.
+        if (Select-String -Path "$released/*.WireFormat.Shipped.txt" -Pattern '^\s*[^#\s]' -Quiet) {
+            $check += @('--against', $released)
+        }
+        Invoke-WireBuildTest $check -Contains 'Wire contracts verified.'
     } finally {
         $scratch.Delete($true)
     }
@@ -82,7 +78,21 @@ if (!$BaseRevision -and $env:BUILD_REASON -eq 'PullRequest') {
     if ($LASTEXITCODE -ne 0) { throw 'Wire validation requires a PR merge checkout with both parents.' }
     $BaseRevision = 'HEAD^1'
 }
-Test-StreamRefsContract $BaseRevision
+
+# Include the base tree so deleting an entire WireContracts directory cannot opt a project out.
+$current = @(git ls-files --cached --others --exclude-standard -- 'src/*/WireContracts/*.WireFormat.Shipped.txt')
+if ($LASTEXITCODE -ne 0 -or !$current.Count) { throw 'Cannot find the production wire contracts.' }
+$previous = @()
+if ($BaseRevision) {
+    $previous = @(git ls-tree -r --name-only $BaseRevision -- src | Where-Object { $_ -like '*/WireContracts/*.WireFormat.Shipped.txt' })
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read comparison revision $BaseRevision" }
+}
+$baseDirectories = @($previous | ForEach-Object { Split-Path $_ -Parent } | Sort-Object -Unique)
+$directories = @(($current + $previous) | ForEach-Object { Split-Path $_ -Parent } | Sort-Object -Unique)
+foreach ($directory in $directories) {
+    $revision = if ($directory -in $baseDirectories) { $BaseRevision }
+    Test-ProjectContracts ($directory -replace '\\', '/') $revision
+}
 
 $feed = (Resolve-Path $Packages).Path
 $tool = @(Get-ChildItem $feed -Filter 'Akka.Serialization.Tools.*.nupkg')
@@ -156,6 +166,7 @@ internal static partial class Identifiers
     Invoke-WireBuildTest @('akka-wire', 'describe') -Contains 'field r%C3%A9ading 1 = SeqNr: Int64 required'
     Write-ReadingFixture $field
     Invoke-WireBuildTest @('akka-wire', 'describe') -Contains 'field reading 1 = SeqNr: Int64 required'
+    Invoke-WireBuildTest @('akka-wire', 'check', '--all') -ExpectedError 'untracked'
     if (Test-Path WireContracts) { throw 'Inspection must leave a draft serializer untracked.' }
     Invoke-WireBuildTest @('akka-wire', 'init', '--serializer', '130001')
     Assert-BaselineText $shipped ''
@@ -195,7 +206,7 @@ internal static partial class Identifiers
     Assert-BaselineText $pending ''
     Invoke-WireBuildTest @('akka-wire', 'check')
     Invoke-WireBuildTest $build
-    Invoke-WireBuildTest @('akka-wire', 'check', '--against', 'Released')
+    Invoke-WireBuildTest @('akka-wire', 'check', '--all', '--against', 'Released')
     # Both frameworks share WireContracts. A target-specific addition must fail
     # before any file is changed, including when previewing the update.
     (Get-Content Consumer.csproj -Raw).Replace('<TargetFramework>net10.0</TargetFramework>',

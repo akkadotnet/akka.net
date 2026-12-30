@@ -1101,6 +1101,25 @@ End the current substream whenever a predicate returns ``true``, starting a new 
 
 **completes** when upstream completes (Until the end of stream it is not possible to know whether new substreams will be needed or not)
 
+### MergeToSource and MergeToFlow
+
+Merge the substreams created by `GroupBy`, `SplitWhen` or `SplitAfter` back into one stream. Use `MergeToSource` if the
+substreams were created from a `Source`, and `MergeToFlow` if they were created from a `Flow`. The optional `parallelism`
+parameter limits how many substreams run at the same time.
+
+These do the same as `MergeSubstreams`, `MergeSubstreamsWithParallelism` and `ConcatSubstream`, which return an `IFlow` that
+has to be cast before more operators can be added. In the same way, `ViaSubFlow` replaces `Via` on a `SubFlow`.
+
+To group the elements of a substream again, build the inner grouping as a `Flow` and connect it with `ViaSubFlow`:
+
+[!code-csharp[NestedGroupBy](../../../src/core/Akka.Streams.Tests/Dsl/SubFlowMergeSpec.cs?name=NestedGroupBy)]
+
+**emits** when one of the currently consumed substreams has an element available
+
+**backpressures** when downstream backpressures
+
+**completes** when upstream completes and all consumed substreams complete
+
 ### ConcatMany
 
 Transform each input element into a ``Source`` whose elements are then flattened into the output stream through

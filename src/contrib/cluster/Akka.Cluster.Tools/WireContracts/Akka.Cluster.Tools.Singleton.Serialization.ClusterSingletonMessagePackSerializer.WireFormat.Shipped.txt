@@ -1,0 +1,6 @@
+# V2 wire contract from 1.6.0-rc.1.
+serializer-id = 54
+message A = Akka.Cluster.Tools.Singleton.HandOverToMe: map
+message B = Akka.Cluster.Tools.Singleton.HandOverInProgress: map
+message C = Akka.Cluster.Tools.Singleton.HandOverDone: map
+message D = Akka.Cluster.Tools.Singleton.TakeOverFromMe: map

@@ -84,5 +84,34 @@ namespace Akka.Streams.Tests.Dsl
                 return Task.CompletedTask;
             }, Materializer);
         }
+
+        [Fact]
+        public async Task A_wireTap_must_call_the_procedure_for_each_element_of_a_SubFlow()
+        {
+            await this.AssertAllStagesStoppedAsync(async () => {
+                var source = (Source<int, NotUsed>)Source.From(Enumerable.Range(1, 3))
+                    .GroupBy(3, i => i)
+                    .WireTap(i => TestActor.Tell(i))
+                    .MergeSubstreams();
+
+                var result = await source.RunWith(Sink.Seq<int>(), Materializer).WaitAsync(RemainingOrDefault);
+                result.Should().BeEquivalentTo(new[] { 1, 2, 3 });
+
+                (await ExpectMsgAllOfAsync(new[] { 1, 2, 3 }).ToListAsync()).Should().HaveCount(3);
+            }, Materializer);
+        }
+
+        [Fact]
+        public async Task A_wireTap_must_keep_the_materialized_value_of_the_stream()
+        {
+            var value = Source.Single(1)
+                .MapMaterializedValue(_ => "mat")
+                .WireTap(i => TestActor.Tell(i))
+                .To(Sink.Ignore<int>())
+                .Run(Materializer);
+
+            value.Should().Be("mat");
+            await ExpectMsgAsync(1);
+        }
     }
 }

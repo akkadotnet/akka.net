@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using Akka.Actor;
 using Reactive.Streams;
 
 namespace Akka.Streams.Dsl
@@ -26,6 +27,7 @@ namespace Akka.Streams.Dsl
         /// <typeparam name="T2">The output element type of the connected flow stage.</typeparam>
         /// <typeparam name="TMat2">The connected flow stage's materialized value type, which is not retained by this overload.</typeparam>
         /// <param name="flow">The flow stage applied to the output of each subflow.</param>
+        /// <remarks>Use <see cref="SubFlowOperations.ViaSubFlow{TOut,TOut2,TMat,TMat2,TClosed}"/> to keep adding operators without a cast.</remarks>
         public abstract IFlow<T2, TMat> Via<T2, TMat2>(IGraph<FlowShape<TOut, T2>, TMat2> flow);
 
         /// <summary>
@@ -38,6 +40,28 @@ namespace Akka.Streams.Dsl
         /// <param name="combine">Combines the enclosing stream's and connected flow's materialized values, in that order.</param>
         /// <remarks>The current built-in implementation throws <see cref="NotImplementedException"/> when this method is called.</remarks>
         public abstract IFlow<T2, TMat3> ViaMaterialized<T2, TMat2, TMat3>(IGraph<FlowShape<TOut, T2>, TMat2> flow, Func<TMat, TMat2, TMat3> combine);
+
+        /// <summary>
+        /// Use the ask pattern to send a request-reply message to the target <paramref name="actorRef"/> for each element of each subflow.
+        /// If any of the asks times out it will fail the stream with an <see cref="AskTimeoutException"/>.
+        /// 
+        /// Replies are emitted in the order of the elements within a subflow. The operator fails with a
+        /// <see cref="WatchedActorTerminatedException"/> if the target actor is terminated.
+        /// 
+        /// Adheres to the <see cref="ActorAttributes.SupervisionStrategy"/> attribute.
+        /// 
+        /// '''Emits when''' the tasks (in submission order) created by the ask pattern internally are completed. 
+        /// '''Backpressures when''' the number of tasks reaches the configured parallelism and the downstream backpressures. 
+        /// '''Completes when''' upstream completes and all tasks have been completed and all elements have been emitted. 
+        /// '''Fails when''' the passed in actor terminates, or a timeout is exceeded in any of the asks performed. 
+        /// '''Cancels when''' downstream cancels.
+        /// </summary>
+        /// <typeparam name="TOut2">The expected reply type.</typeparam>
+        /// <param name="actorRef">The actor that receives the elements.</param>
+        /// <param name="timeout">The maximum time to wait for each reply.</param>
+        /// <param name="parallelism">The maximum number of asks in flight at the same time in each subflow.</param>
+        public SubFlow<TOut2, TMat, TClosed> Ask<TOut2>(IActorRef actorRef, TimeSpan timeout, int parallelism = 2) =>
+            (SubFlow<TOut2, TMat, TClosed>)Via(Flow.Create<TOut>().Ask<TOut2>(actorRef, timeout, parallelism));
 
         /// <summary>
         /// Maps the materialized value associated with this subflow.
@@ -73,6 +97,7 @@ namespace Akka.Streams.Dsl
         /// without parallelism limit (i.e. having an unbounded number of sub-flows
         /// active concurrently).
         /// </summary>
+        /// <remarks>Use <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> or <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to keep adding operators without a cast.</remarks>
         public virtual IFlow<TOut, TMat> MergeSubstreams() => MergeSubstreamsWithParallelism(int.MaxValue);
 
         /// <summary>

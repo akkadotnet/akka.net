@@ -40,6 +40,7 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
             akka.loglevel = DEBUG
             akka.actor.provider = cluster
             akka.remote.dot-netty.tcp.port = 0
+            akka.cluster.sharding.handoff-timeout = 2s
             akka.persistence.journal.rejecting.class = ""{typeof(RejectingJournal).AssemblyQualifiedName}""
             akka.cluster.sharding.journal-plugin-id = akka.persistence.journal.rejecting
             akka.cluster.sharding.snapshot-plugin-id = akka.persistence.snapshot-store.inmem")
@@ -68,7 +69,7 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
     }
 
     /// <summary>
-    /// Allocates every shard to the region that the test has chosen.
+    /// Allocates every shard to the region that the test has chosen, as long as the coordinator offers it.
     /// </summary>
     private sealed class AllocateToTarget : IShardAllocationStrategy
     {
@@ -77,7 +78,8 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
 
         public Task<IActorRef> AllocateShard(IActorRef requester, string shardId,
             IImmutableDictionary<IActorRef, IImmutableList<string>> currentShardAllocations)
-            => Allocation?.Invoke() ?? Task.FromResult(Target);
+            => Allocation?.Invoke()
+               ?? Task.FromResult(currentShardAllocations.ContainsKey(Target) ? Target : currentShardAllocations.Keys.First());
 
         public Task<IImmutableSet<string>> Rebalance(
             IImmutableDictionary<IActorRef, IImmutableList<string>> currentShardAllocations,
@@ -228,5 +230,56 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
         // the region reports the stopped shard again, and this time the journal stores the event
         coordinator.Tell(new ShardStopped(ShardId), _oldHome.Ref);
         await _newHome.FishForMessageAsync(m => m is HostShard, Timeout, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>
+    /// The old home asks to shut down. On return it has got <see cref="HandOff"/> for its shard, and has not answered yet.
+    /// </summary>
+    private async Task RequestShutdownAsync(IActorRef coordinator, CancellationToken cancellationToken)
+    {
+        coordinator.Tell(new GracefulShutdownRequest(_oldHome.Ref), _oldHome.Ref);
+        foreach (var region in new[] { _oldHome, _newHome })
+        {
+            await region.ExpectMsgAsync<BeginHandOff>(Timeout, cancellationToken: cancellationToken);
+            region.Reply(new BeginHandOffAck(ShardId));
+        }
+
+        await _oldHome.ExpectMsgAsync<HandOff>(Timeout, cancellationToken: cancellationToken);
+    }
+
+    /// <summary>
+    /// Starts a coordinator whose old home is shutting down, and didn't stop its shard before the hand-off timeout.
+    /// </summary>
+    private async Task<IActorRef> StartWithTimedOutShutdownAsync(CancellationToken cancellationToken)
+    {
+        var coordinator = await StartDDataCoordinatorAsync(cancellationToken);
+        coordinator.Tell(new ShardStarted(ShardId), _oldHome.Ref);
+        await EventFilter.Warning(contains: "deallocation didn't complete")
+            .ExpectOneAsync(Timeout, () => RequestShutdownAsync(coordinator, cancellationToken), cancellationToken);
+        return coordinator;
+    }
+
+    [Fact(DisplayName = "Should_NotAllocateToTheRegionThatShutsDown_When_ItsHandOffTimedOut")]
+    public async Task Should_NotAllocateToTheRegionThatShutsDown_When_ItsHandOffTimedOut()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var coordinator = await StartWithTimedOutShutdownAsync(cancellationToken);
+
+        _strategy.Target = _oldHome.Ref;
+        coordinator.Tell(new GetShardHome("2"), _newHome.Ref);
+        await AcknowledgeUpdateAsync<ShardHomeAllocated>(cancellationToken);
+        var home = (ShardHome)await _newHome.FishForMessageAsync(m => m is ShardHome, Timeout, cancellationToken: cancellationToken);
+        home.Ref.Should().Be(_newHome.Ref, "the old home is still shutting down");
+    }
+
+    [Fact(DisplayName = "Should_HandOffTheShardAgain_When_TheRegionRepeatsItsShutdownRequest")]
+    public async Task Should_HandOffTheShardAgain_When_TheRegionRepeatsItsShutdownRequest()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var coordinator = await StartWithTimedOutShutdownAsync(cancellationToken);
+
+        await RequestShutdownAsync(coordinator, cancellationToken);
+        _oldHome.Reply(new ShardStopped(ShardId));
+        await AcknowledgeUpdateAsync<ShardHomeDeallocated>(cancellationToken);
     }
 }

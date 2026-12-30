@@ -257,7 +257,7 @@ namespace Akka.Remote
         /// <summary>
         /// Reports whether a transport management command was handled.
         /// </summary>
-        public sealed class ManagementCommandAck
+        public sealed class ManagementCommandAck : INoSerializationVerificationNeeded
         {
             /// <summary>
             /// Creates an acknowledgement for a transport management command.
