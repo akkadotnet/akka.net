@@ -12,8 +12,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
 using Akka;
 using Akka.Streams;
@@ -103,100 +101,6 @@ namespace DocsExamples.Streams
             #endregion
 
             await AwaitAssertAsync(() => Assert.Equal(5, written.Count));
-        }
-
-        #region batch-request
-        public sealed record LookupRequest(string Id, TaskCompletionSource<string?> Reply);
-        #endregion
-
-        #region batch-loader
-        public sealed class BatchingLookup
-        {
-            private const int Partitions = 4;
-            private const int MaxBatchSize = 25;
-
-            private readonly Channel<LookupRequest> _queue = Channel.CreateBounded<LookupRequest>(1000);
-            private readonly Func<IReadOnlyCollection<string>, Task<IReadOnlyDictionary<string, string>>> _query;
-
-            public BatchingLookup(Func<IReadOnlyCollection<string>, Task<IReadOnlyDictionary<string, string>>> query, IMaterializer materializer)
-            {
-                _query = query;
-
-                Source.ChannelReader(_queue.Reader)
-                    // requests for the same id always go to the same partition
-                    .GroupBy(Partitions, request => PartitionOf(request.Id))
-                    // collects requests while the previous query of this partition is running
-                    .Batch(MaxBatchSize,
-                        first => new List<LookupRequest> { first },
-                        (batch, next) =>
-                        {
-                            batch.Add(next);
-                            return batch;
-                        })
-                    // one query at a time in each partition
-                    .SelectAsync(1, RunQuery)
-                    .MergeToSource()
-                    .RunWith(Sink.Ignore<Done>(), materializer);
-            }
-
-            public async Task<string?> Find(string id, CancellationToken cancellationToken = default)
-            {
-                var reply = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-                await _queue.Writer.WriteAsync(new LookupRequest(id, reply), cancellationToken);
-                return await reply.Task.WaitAsync(cancellationToken);
-            }
-
-            // GetHashCode can be negative, so clear the sign bit before using %
-            private static int PartitionOf(string id) => (id.GetHashCode() & int.MaxValue) % Partitions;
-
-            private async Task<Done> RunQuery(List<LookupRequest> batch)
-            {
-                try
-                {
-                    var rows = await _query(batch.Select(request => request.Id).Distinct().ToList());
-
-                    // go through the requests, not the rows, so that ids without a row get an answer too
-                    foreach (var request in batch)
-                        request.Reply.TrySetResult(rows.TryGetValue(request.Id, out var value) ? value : null);
-                }
-                catch (Exception e)
-                {
-                    // fail only this batch; an exception that leaves this method would stop the whole stream
-                    foreach (var request in batch)
-                        request.Reply.TrySetException(e);
-                }
-
-                return Done.Instance;
-            }
-        }
-        #endregion
-
-        // requests are only batched while a query is running, so the fake queries must take some time
-        private static Task QueryLatency() => Task.Delay(TimeSpan.FromMilliseconds(20));
-
-        [Fact]
-        public async Task Substreams_must_demonstrate_batched_lookups()
-        {
-            var queries = 0;
-            var lookup = new BatchingLookup(async ids =>
-            {
-                Interlocked.Increment(ref queries);
-                await QueryLatency();
-                if (ids.Contains("broken"))
-                    throw new InvalidOperationException("query failed");
-                return ids.Where(id => !id.StartsWith("missing")).ToDictionary(id => id, id => $"value of {id}");
-            }, Materializer);
-
-            var found = Enumerable.Range(0, 200).Select(i => lookup.Find($"id-{i}")).ToArray();
-            var missing = Enumerable.Range(0, 20).Select(i => lookup.Find($"missing-{i}")).ToArray();
-
-            Assert.Equal(Enumerable.Range(0, 200).Select(i => $"value of id-{i}"), await Task.WhenAll(found).WaitAsync(Timeout));
-            Assert.All(await Task.WhenAll(missing).WaitAsync(Timeout), Assert.Null);
-            Assert.True(Volatile.Read(ref queries) < 100, $"{queries} queries for 220 requests");
-
-            // a failing query is reported to its callers and does not stop the stream
-            await Assert.ThrowsAsync<InvalidOperationException>(() => lookup.Find("broken").WaitAsync(Timeout));
-            Assert.Equal("value of again", await lookup.Find("again").WaitAsync(Timeout));
         }
 
         [Fact]

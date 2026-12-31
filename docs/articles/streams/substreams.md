@@ -50,40 +50,14 @@ They take an optional `parallelism`, which limits how many substreams run at the
 `parallelism` of 1 keeps the original order. After `GroupBy`, a limit can stop the stream; see
 [Common Mistakes](#common-mistakes).
 
-`To` returns a graph that is ready to run:
+If the substreams were created from a `Source`, `To` returns a graph that is ready to run. If they were created from a `Flow`, it returns
+a `Sink`.
 
 [!code-csharp[To](../../../src/core/Akka.Docs.Tests/Streams/SubstreamDocTests.cs?name=to-sink)]
 
 > [!NOTE]
 > `MergeSubstreams` and `Via` also work on a `SubFlow`, but return an `IFlow` that has to be cast before you can add more operators.
 > `MergeToSource`, `MergeToFlow` and `ViaSubFlow` don't need a cast.
-
-## Batching Requests in Partitions
-
-A common use of substreams is to turn many small requests into a few large ones. In this example, many callers each look up one
-row by its id. Running one query for each caller would be slow, so the stream collects their requests and loads many rows at once.
-
-Each request carries a `TaskCompletionSource`, which is used to answer the caller:
-
-[!code-csharp[LookupRequest](../../../src/core/Akka.Docs.Tests/Streams/SubstreamDocTests.cs?name=batch-request)]
-
-[!code-csharp[BatchingLookup](../../../src/core/Akka.Docs.Tests/Streams/SubstreamDocTests.cs?name=batch-loader)]
-
-How it works:
-
-* **`GroupBy` creates a fixed number of partitions**, not a substream for every id. This limits the number of queries that run at the
-  same time to four.
-* **`Batch` adapts to the load.** If no query is running, a request is passed on immediately. While a query is running, new requests
-  are collected into the next batch.
-* **`SelectAsync(1, ...)`** runs one query at a time in each partition. While it is busy, it creates the backpressure that makes
-  `Batch` collect requests.
-* **The bounded channel** makes callers wait when requests arrive faster than they can be answered.
-
-Two details matter, because a caller that never gets an answer waits forever:
-
-* **Answer every request in the batch**, including those that the query returned no row for.
-* **Catch exceptions inside the stage** and pass them to the callers of that batch. An exception that leaves the stage stops the
-  stream, and every later caller waits for an answer that never comes.
 
 ## Reusing Processing Steps
 
@@ -124,7 +98,7 @@ inside it:
 [!code-csharp[Recovering a substream](../../../src/core/Akka.Docs.Tests/Streams/SubstreamDocTests.cs?name=recover)]
 
 A substream that has ended is not opened again by default. Later elements with the same key are dropped, so this fits when the rest of a
-group is useless after a failure. To skip only the element that failed, use a
+group is useless after a failure. The key still counts toward `maxSubstreams`. To skip only the element that failed, use a
 [supervision strategy](xref:error-handling) instead.
 
 ## Common Mistakes
@@ -156,7 +130,7 @@ than the number of keys.
 
 By default, `GroupBy` remembers the key of every substream, even after it has ended. A key like a session or request id therefore reaches
 `maxSubstreams` sooner or later, and without a limit it uses more and more memory. Group by a fixed number of partitions instead, as in
-[Batching Requests in Partitions](#batching-requests-in-partitions).
+[Negative Keys From GetHashCode](#negative-keys-from-gethashcode). Each partition then contains the elements of several ids.
 
 On a `Flow`, `GroupBy` also has an `allowClosedSubstreamRecreation` parameter, which forgets a key when its substream ends. Elements that
 arrive while a substream is closing can get lost.
