@@ -533,7 +533,14 @@ namespace Akka.Cluster.Sharding
             get
             {
                 if (_entityProps != null)
-                    return new ShardCoordinator.Register(Self);
+                {
+                    // Includes a shard that stopped by itself, because this region starts it again while it is the home.
+                    var shards = _regionByShard.Where(s => s.Value.Equals(Self)).Select(s => s.Key)
+                        .Union(_shards.Keys)
+                        .Where(s => !(_shards.TryGetValue(s, out var shard) && _handingOff.ContainsKey(shard)));
+                    return new ShardCoordinator.Register(Self, shards.ToImmutableHashSet());
+                }
+
                 return new ShardCoordinator.RegisterProxy(Self);
             }
         }

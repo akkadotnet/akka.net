@@ -579,44 +579,22 @@ public sealed partial class AkkaSerializerGenerator
     /// Cached per assembly REFERENCE in <see cref="ReferencedAssemblyFactsCache"/> -- see that
     /// field's own doc comment for why this makes the expensive part of the walk a once-per-reference cost.
     /// </summary>
-    private readonly struct ReferencedTypeFacts
-    {
-        public ReferencedTypeFacts(TypeKey key, bool isMarked, ImmutableArray<string> protocols, ImmutableArray<string> baseTypeNames, ImmutableArray<TypeKey> unionFieldKeys)
-        {
-            Key = key;
-            IsMarked = isMarked;
-            Protocols = protocols;
-            BaseTypeNames = baseTypeNames;
-            UnionFieldKeys = unionFieldKeys;
-        }
-
-        public TypeKey Key { get; }
-        public bool IsMarked { get; }
-        public ImmutableArray<string> Protocols { get; }
-        public ImmutableArray<string> BaseTypeNames { get; }
-
-        /// <summary>
-        /// For a marked type: the static type of every <c>[AkkaField]</c> property that is an inferred
-        /// union base (see <c>IsInferredUnionBase</c>). A message from a referenced assembly can reach
-        /// the serializer (as a protocol implementor or a nested value) and bring such a field with it;
-        /// its key must be a requested closed-set key, or the union's members in OTHER referenced
-        /// assemblies are never collected. Empty for an unmarked type.
-        /// </summary>
-        public ImmutableArray<TypeKey> UnionFieldKeys { get; }
-    }
+    /// <param name="UnionFieldKeys">
+    /// For a marked type: the static type of every <c>[AkkaField]</c> property that is an inferred
+    /// union base (see <c>IsInferredUnionBase</c>). A message from a referenced assembly can reach
+    /// the serializer (as a protocol implementor or a nested value) and bring such a field with it;
+    /// its key must be a requested closed-set key, or the union's members in OTHER referenced
+    /// assemblies are never collected. Empty for an unmarked type.
+    /// </param>
+    private readonly record struct ReferencedTypeFacts(
+        TypeKey Key,
+        bool IsMarked,
+        ImmutableArray<string> Protocols,
+        ImmutableArray<string> BaseTypeNames,
+        ImmutableArray<TypeKey> UnionFieldKeys);
 
     /// <summary>One <c>[AkkaSerializer&lt;TProtocol&gt;]</c> declaration found in a referenced assembly, cached alongside <see cref="ReferencedTypeFacts"/> in the same per-assembly walk.</summary>
-    private readonly struct ReferencedSerializerFacts
-    {
-        public ReferencedSerializerFacts(TypeKey protocolKey, string serializerFullName)
-        {
-            ProtocolKey = protocolKey;
-            SerializerFullName = serializerFullName;
-        }
-
-        public TypeKey ProtocolKey { get; }
-        public string SerializerFullName { get; }
-    }
+    private readonly record struct ReferencedSerializerFacts(TypeKey ProtocolKey, string SerializerFullName);
 
     /// <summary>
     /// One referenced assembly's full, symbol-free walk result -- every candidate
@@ -624,17 +602,7 @@ public sealed partial class AkkaSerializerGenerator
     /// there. See <see cref="ReferencedAssemblyFactsCache"/> for why this is computed once per
     /// assembly, not once per request.
     /// </summary>
-    private sealed class ReferencedAssemblyFacts
-    {
-        public ReferencedAssemblyFacts(ImmutableArray<ReferencedTypeFacts> types, ImmutableArray<ReferencedSerializerFacts> serializers)
-        {
-            Types = types;
-            Serializers = serializers;
-        }
-
-        public ImmutableArray<ReferencedTypeFacts> Types { get; }
-        public ImmutableArray<ReferencedSerializerFacts> Serializers { get; }
-    }
+    private sealed record ReferencedAssemblyFacts(ImmutableArray<ReferencedTypeFacts> Types, ImmutableArray<ReferencedSerializerFacts> Serializers);
 
     /// <summary>
     /// One process-lifetime cache entry per referenced assembly's own <see cref="MetadataReference"/>:

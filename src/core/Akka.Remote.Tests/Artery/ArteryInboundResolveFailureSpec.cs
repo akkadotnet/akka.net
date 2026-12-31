@@ -132,6 +132,18 @@ namespace Akka.Remote.Tests.Artery
             });
         }
 
+        [Fact(DisplayName = "Should_DeliverTheMessage_When_TheSenderIsIgnoreRef")]
+        public Task Should_DeliverTheMessage_When_TheSenderIsIgnoreRef() => WithSenderSystemAsync(async sender =>
+        {
+            var remoteRef = await sender.ActorSelection(new RootActorPath(ReceiverAddress) / TestActor.Path.Elements)
+                .ResolveOne(10.Seconds());
+
+            remoteRef.Tell("no reply needed", sender.IgnoreRef);
+
+            await ExpectMsgAsync("no reply needed", Prompt);
+            LastSender.Should().BeSameAs(Sys.IgnoreRef);
+        });
+
         [Fact(DisplayName = "Should_KeepConnectionAndDeliverOtherMessages_When_SenderPathIsMalformed")]
         public Task Should_KeepConnectionAndDeliverOtherMessages_When_SenderPathIsMalformed() =>
             BurstWithOneBadMessage("cannot resolve sender path", (sender, forward) =>

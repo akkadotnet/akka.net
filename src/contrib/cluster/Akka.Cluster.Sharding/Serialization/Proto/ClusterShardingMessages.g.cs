@@ -39,44 +39,46 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
             "ZEVudHJ5Eg8KB3JlZ2lvbnMYAiADKAkSFQoNcmVnaW9uUHJveGllcxgDIAMo",
             "CRIZChF1bmFsbG9jYXRlZFNoYXJkcxgEIAMoCRowCgpTaGFyZEVudHJ5Eg8K",
             "B3NoYXJkSWQYASABKAkSEQoJcmVnaW9uUmVmGAIgASgJIh4KD0FjdG9yUmVm",
-            "TWVzc2FnZRILCgNyZWYYASABKAkiHwoOU2hhcmRJZE1lc3NhZ2USDQoFc2hh",
-            "cmQYASABKAkiMwoSU2hhcmRIb21lQWxsb2NhdGVkEg0KBXNoYXJkGAEgASgJ",
-            "Eg4KBnJlZ2lvbhgCIAEoCSIqCglTaGFyZEhvbWUSDQoFc2hhcmQYASABKAkS",
-            "DgoGcmVnaW9uGAIgASgJIh8KC0VudGl0eVN0YXRlEhAKCGVudGl0aWVzGAEg",
-            "AygJIiEKDUVudGl0eVN0YXJ0ZWQSEAoIZW50aXR5SWQYASABKAkiIwoPRW50",
-            "aXRpZXNTdGFydGVkEhAKCGVudGl0eUlkGAEgAygJIiEKDUVudGl0eVN0b3Bw",
-            "ZWQSEAoIZW50aXR5SWQYASABKAkiIwoPRW50aXRpZXNTdG9wcGVkEhAKCGVu",
-            "dGl0eUlkGAEgAygJIjAKClNoYXJkU3RhdHMSDQoFc2hhcmQYASABKAkSEwoL",
-            "ZW50aXR5Q291bnQYAiABKAUiqwEKEFNoYXJkUmVnaW9uU3RhdHMSWQoFc3Rh",
-            "dHMYASADKAsySi5Ba2thLkNsdXN0ZXIuU2hhcmRpbmcuU2VyaWFsaXphdGlv",
-            "bi5Qcm90by5Nc2cuU2hhcmRSZWdpb25TdGF0cy5TdGF0c0VudHJ5Eg4KBmZh",
-            "aWxlZBgCIAMoCRosCgpTdGF0c0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1",
-            "ZRgCIAEoBToCOAEiRQoXR2V0Q2x1c3RlclNoYXJkaW5nU3RhdHMSKgoHdGlt",
-            "ZW91dBgBIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbiJvChRDbHVz",
-            "dGVyU2hhcmRpbmdTdGF0cxJXCgVzdGF0cxgBIAMoCzJILkFra2EuQ2x1c3Rl",
-            "ci5TaGFyZGluZy5TZXJpYWxpemF0aW9uLlByb3RvLk1zZy5DbHVzdGVyU2hh",
-            "cmRpbmdTdGF0c0VudHJ5Iq4BChlDbHVzdGVyU2hhcmRpbmdTdGF0c0VudHJ5",
-            "EkEKB2FkZHJlc3MYASABKAsyMC5Ba2thLlJlbW90ZS5TZXJpYWxpemF0aW9u",
-            "LlByb3RvLk1zZy5BZGRyZXNzRGF0YRJOCgVzdGF0cxgCIAEoCzI/LkFra2Eu",
-            "Q2x1c3Rlci5TaGFyZGluZy5TZXJpYWxpemF0aW9uLlByb3RvLk1zZy5TaGFy",
-            "ZFJlZ2lvblN0YXRzIlMKDkN1cnJlbnRSZWdpb25zEkEKB3JlZ2lvbnMYASAD",
-            "KAsyMC5Ba2thLlJlbW90ZS5TZXJpYWxpemF0aW9uLlByb3RvLk1zZy5BZGRy",
-            "ZXNzRGF0YSIfCgtTdGFydEVudGl0eRIQCghlbnRpdHlJZBgBIAEoCSIzCg5T",
-            "dGFydEVudGl0eUFjaxIQCghlbnRpdHlJZBgBIAEoCRIPCgdzaGFyZElkGAIg",
-            "ASgJIjcKEUN1cnJlbnRTaGFyZFN0YXRlEg8KB3NoYXJkSWQYASABKAkSEQoJ",
-            "ZW50aXR5SWRzGAIgAygJIjAKClNoYXJkU3RhdGUSDwoHc2hhcmRJZBgBIAEo",
-            "CRIRCgllbnRpdHlJZHMYAiADKAkidAoXQ3VycmVudFNoYXJkUmVnaW9uU3Rh",
-            "dGUSSQoGc2hhcmRzGAEgAygLMjkuQWtrYS5DbHVzdGVyLlNoYXJkaW5nLlNl",
-            "cmlhbGl6YXRpb24uUHJvdG8uTXNnLlNoYXJkU3RhdGUSDgoGZmFpbGVkGAIg",
-            "AygJIjcKFFJlbWVtYmVyZWRTaGFyZFN0YXRlEg8KB3NoYXJkSWQYASADKAkS",
-            "DgoGbWFya2VyGAIgASgIImMKEFNoYXJkaW5nRW52ZWxvcGUSEAoIZW50aXR5",
-            "SWQYASABKAkSPQoHbWVzc2FnZRgCIAEoCzIsLkFra2EuUmVtb3RlLlNlcmlh",
-            "bGl6YXRpb24uUHJvdG8uTXNnLlBheWxvYWRiBnByb3RvMw=="));
+            "TWVzc2FnZRILCgNyZWYYASABKAkiKgoIUmVnaXN0ZXISDgoGcmVnaW9uGAEg",
+            "ASgJEg4KBnNoYXJkcxgCIAMoCSIfCg5TaGFyZElkTWVzc2FnZRINCgVzaGFy",
+            "ZBgBIAEoCSIzChJTaGFyZEhvbWVBbGxvY2F0ZWQSDQoFc2hhcmQYASABKAkS",
+            "DgoGcmVnaW9uGAIgASgJIioKCVNoYXJkSG9tZRINCgVzaGFyZBgBIAEoCRIO",
+            "CgZyZWdpb24YAiABKAkiHwoLRW50aXR5U3RhdGUSEAoIZW50aXRpZXMYASAD",
+            "KAkiIQoNRW50aXR5U3RhcnRlZBIQCghlbnRpdHlJZBgBIAEoCSIjCg9FbnRp",
+            "dGllc1N0YXJ0ZWQSEAoIZW50aXR5SWQYASADKAkiIQoNRW50aXR5U3RvcHBl",
+            "ZBIQCghlbnRpdHlJZBgBIAEoCSIjCg9FbnRpdGllc1N0b3BwZWQSEAoIZW50",
+            "aXR5SWQYASADKAkiMAoKU2hhcmRTdGF0cxINCgVzaGFyZBgBIAEoCRITCgtl",
+            "bnRpdHlDb3VudBgCIAEoBSKrAQoQU2hhcmRSZWdpb25TdGF0cxJZCgVzdGF0",
+            "cxgBIAMoCzJKLkFra2EuQ2x1c3Rlci5TaGFyZGluZy5TZXJpYWxpemF0aW9u",
+            "LlByb3RvLk1zZy5TaGFyZFJlZ2lvblN0YXRzLlN0YXRzRW50cnkSDgoGZmFp",
+            "bGVkGAIgAygJGiwKClN0YXRzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVl",
+            "GAIgASgFOgI4ASJFChdHZXRDbHVzdGVyU2hhcmRpbmdTdGF0cxIqCgd0aW1l",
+            "b3V0GAEgASgLMhkuZ29vZ2xlLnByb3RvYnVmLkR1cmF0aW9uIm8KFENsdXN0",
+            "ZXJTaGFyZGluZ1N0YXRzElcKBXN0YXRzGAEgAygLMkguQWtrYS5DbHVzdGVy",
+            "LlNoYXJkaW5nLlNlcmlhbGl6YXRpb24uUHJvdG8uTXNnLkNsdXN0ZXJTaGFy",
+            "ZGluZ1N0YXRzRW50cnkirgEKGUNsdXN0ZXJTaGFyZGluZ1N0YXRzRW50cnkS",
+            "QQoHYWRkcmVzcxgBIAEoCzIwLkFra2EuUmVtb3RlLlNlcmlhbGl6YXRpb24u",
+            "UHJvdG8uTXNnLkFkZHJlc3NEYXRhEk4KBXN0YXRzGAIgASgLMj8uQWtrYS5D",
+            "bHVzdGVyLlNoYXJkaW5nLlNlcmlhbGl6YXRpb24uUHJvdG8uTXNnLlNoYXJk",
+            "UmVnaW9uU3RhdHMiUwoOQ3VycmVudFJlZ2lvbnMSQQoHcmVnaW9ucxgBIAMo",
+            "CzIwLkFra2EuUmVtb3RlLlNlcmlhbGl6YXRpb24uUHJvdG8uTXNnLkFkZHJl",
+            "c3NEYXRhIh8KC1N0YXJ0RW50aXR5EhAKCGVudGl0eUlkGAEgASgJIjMKDlN0",
+            "YXJ0RW50aXR5QWNrEhAKCGVudGl0eUlkGAEgASgJEg8KB3NoYXJkSWQYAiAB",
+            "KAkiNwoRQ3VycmVudFNoYXJkU3RhdGUSDwoHc2hhcmRJZBgBIAEoCRIRCgll",
+            "bnRpdHlJZHMYAiADKAkiMAoKU2hhcmRTdGF0ZRIPCgdzaGFyZElkGAEgASgJ",
+            "EhEKCWVudGl0eUlkcxgCIAMoCSJ0ChdDdXJyZW50U2hhcmRSZWdpb25TdGF0",
+            "ZRJJCgZzaGFyZHMYASADKAsyOS5Ba2thLkNsdXN0ZXIuU2hhcmRpbmcuU2Vy",
+            "aWFsaXphdGlvbi5Qcm90by5Nc2cuU2hhcmRTdGF0ZRIOCgZmYWlsZWQYAiAD",
+            "KAkiNwoUUmVtZW1iZXJlZFNoYXJkU3RhdGUSDwoHc2hhcmRJZBgBIAMoCRIO",
+            "CgZtYXJrZXIYAiABKAgiYwoQU2hhcmRpbmdFbnZlbG9wZRIQCghlbnRpdHlJ",
+            "ZBgBIAEoCRI9CgdtZXNzYWdlGAIgASgLMiwuQWtrYS5SZW1vdGUuU2VyaWFs",
+            "aXphdGlvbi5Qcm90by5Nc2cuUGF5bG9hZGIGcHJvdG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { global::Google.Protobuf.WellKnownTypes.DurationReflection.Descriptor, global::Akka.Remote.Serialization.Proto.Msg.ContainerFormatsReflection.Descriptor, },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
             new pbr::GeneratedClrTypeInfo(typeof(global::Akka.Cluster.Sharding.Serialization.Proto.Msg.CoordinatorState), global::Akka.Cluster.Sharding.Serialization.Proto.Msg.CoordinatorState.Parser, new[]{ "Shards", "Regions", "RegionProxies", "UnallocatedShards" }, null, null, null, new pbr::GeneratedClrTypeInfo[] { new pbr::GeneratedClrTypeInfo(typeof(global::Akka.Cluster.Sharding.Serialization.Proto.Msg.CoordinatorState.Types.ShardEntry), global::Akka.Cluster.Sharding.Serialization.Proto.Msg.CoordinatorState.Types.ShardEntry.Parser, new[]{ "ShardId", "RegionRef" }, null, null, null, null)}),
             new pbr::GeneratedClrTypeInfo(typeof(global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ActorRefMessage), global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ActorRefMessage.Parser, new[]{ "Ref" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::Akka.Cluster.Sharding.Serialization.Proto.Msg.Register), global::Akka.Cluster.Sharding.Serialization.Proto.Msg.Register.Parser, new[]{ "Region", "Shards" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ShardIdMessage), global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ShardIdMessage.Parser, new[]{ "Shard" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ShardHomeAllocated), global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ShardHomeAllocated.Parser, new[]{ "Shard", "Region" }, null, null, null, null),
             new pbr::GeneratedClrTypeInfo(typeof(global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ShardHome), global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ShardHome.Parser, new[]{ "Shard", "Region" }, null, null, null, null),
@@ -783,6 +785,233 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
 
   }
 
+  /// <summary>
+  /// Older versions send and read an ActorRefData here, so region has to stay field 1.
+  /// </summary>
+  [global::System.Diagnostics.DebuggerDisplayAttribute("{ToString(),nq}")]
+  internal sealed partial class Register : pb::IMessage<Register>
+  #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      , pb::IBufferMessage
+  #endif
+  {
+    private static readonly pb::MessageParser<Register> _parser = new pb::MessageParser<Register>(() => new Register());
+    private pb::UnknownFieldSet _unknownFields;
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pb::MessageParser<Register> Parser { get { return _parser; } }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public static pbr::MessageDescriptor Descriptor {
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[2]; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    pbr::MessageDescriptor pb::IMessage.Descriptor {
+      get { return Descriptor; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public Register() {
+      OnConstruction();
+    }
+
+    partial void OnConstruction();
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public Register(Register other) : this() {
+      region_ = other.region_;
+      shards_ = other.shards_.Clone();
+      _unknownFields = pb::UnknownFieldSet.Clone(other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public Register Clone() {
+      return new Register(this);
+    }
+
+    /// <summary>Field number for the "region" field.</summary>
+    public const int RegionFieldNumber = 1;
+    private string region_ = "";
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public string Region {
+      get { return region_; }
+      set {
+        region_ = pb::ProtoPreconditions.CheckNotNull(value, "value");
+      }
+    }
+
+    /// <summary>Field number for the "shards" field.</summary>
+    public const int ShardsFieldNumber = 2;
+    private static readonly pb::FieldCodec<string> _repeated_shards_codec
+        = pb::FieldCodec.ForString(18);
+    private readonly pbc::RepeatedField<string> shards_ = new pbc::RepeatedField<string>();
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public pbc::RepeatedField<string> Shards {
+      get { return shards_; }
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override bool Equals(object other) {
+      return Equals(other as Register);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public bool Equals(Register other) {
+      if (ReferenceEquals(other, null)) {
+        return false;
+      }
+      if (ReferenceEquals(other, this)) {
+        return true;
+      }
+      if (Region != other.Region) return false;
+      if(!shards_.Equals(other.shards_)) return false;
+      return Equals(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override int GetHashCode() {
+      int hash = 1;
+      if (Region.Length != 0) hash ^= Region.GetHashCode();
+      hash ^= shards_.GetHashCode();
+      if (_unknownFields != null) {
+        hash ^= _unknownFields.GetHashCode();
+      }
+      return hash;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public override string ToString() {
+      return pb::JsonFormatter.ToDiagnosticString(this);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void WriteTo(pb::CodedOutputStream output) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      output.WriteRawMessage(this);
+    #else
+      if (Region.Length != 0) {
+        output.WriteRawTag(10);
+        output.WriteString(Region);
+      }
+      shards_.WriteTo(output, _repeated_shards_codec);
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(output);
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalWriteTo(ref pb::WriteContext output) {
+      if (Region.Length != 0) {
+        output.WriteRawTag(10);
+        output.WriteString(Region);
+      }
+      shards_.WriteTo(ref output, _repeated_shards_codec);
+      if (_unknownFields != null) {
+        _unknownFields.WriteTo(ref output);
+      }
+    }
+    #endif
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public int CalculateSize() {
+      int size = 0;
+      if (Region.Length != 0) {
+        size += 1 + pb::CodedOutputStream.ComputeStringSize(Region);
+      }
+      size += shards_.CalculateSize(_repeated_shards_codec);
+      if (_unknownFields != null) {
+        size += _unknownFields.CalculateSize();
+      }
+      return size;
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(Register other) {
+      if (other == null) {
+        return;
+      }
+      if (other.Region.Length != 0) {
+        Region = other.Region;
+      }
+      shards_.Add(other.shards_);
+      _unknownFields = pb::UnknownFieldSet.MergeFrom(_unknownFields, other._unknownFields);
+    }
+
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    public void MergeFrom(pb::CodedInputStream input) {
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+      input.ReadRawMessage(this);
+    #else
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, input);
+            break;
+          case 10: {
+            Region = input.ReadString();
+            break;
+          }
+          case 18: {
+            shards_.AddEntriesFrom(input, _repeated_shards_codec);
+            break;
+          }
+        }
+      }
+    #endif
+    }
+
+    #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
+    [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
+    [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
+    void pb::IBufferMessage.InternalMergeFrom(ref pb::ParseContext input) {
+      uint tag;
+      while ((tag = input.ReadTag()) != 0) {
+      if ((tag & 7) == 4) {
+        // Abort on any end group tag.
+        return;
+      }
+      switch(tag) {
+          default:
+            _unknownFields = pb::UnknownFieldSet.MergeFieldFrom(_unknownFields, ref input);
+            break;
+          case 10: {
+            Region = input.ReadString();
+            break;
+          }
+          case 18: {
+            shards_.AddEntriesFrom(ref input, _repeated_shards_codec);
+            break;
+          }
+        }
+      }
+    }
+    #endif
+
+  }
+
   internal sealed partial class ShardIdMessage : pb::IMessage<ShardIdMessage>
   #if !GOOGLE_PROTOBUF_REFSTRUCT_COMPATIBILITY_MODE
       , pb::IBufferMessage
@@ -797,7 +1026,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[2]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[3]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -986,7 +1215,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[3]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[4]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1212,7 +1441,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[4]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[5]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1438,7 +1667,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[5]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[6]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1619,7 +1848,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[6]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[7]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1808,7 +2037,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[7]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[8]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -1989,7 +2218,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[8]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[9]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2178,7 +2407,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[9]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[10]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2356,7 +2585,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[10]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[11]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2582,7 +2811,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[11]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[12]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2786,7 +3015,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[12]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[13]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -2984,7 +3213,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[13]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[14]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3162,7 +3391,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[14]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[15]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3406,7 +3635,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[15]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[16]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3584,7 +3813,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[16]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[17]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3773,7 +4002,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[17]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[18]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -3999,7 +4228,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[18]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[19]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -4214,7 +4443,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[19]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[20]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -4429,7 +4658,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[20]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[21]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -4633,7 +4862,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[21]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[22]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -4848,7 +5077,7 @@ namespace Akka.Cluster.Sharding.Serialization.Proto.Msg {
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     [global::System.CodeDom.Compiler.GeneratedCode("protoc", null)]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[22]; }
+      get { return global::Akka.Cluster.Sharding.Serialization.Proto.Msg.ClusterShardingMessagesReflection.Descriptor.MessageTypes[23]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
