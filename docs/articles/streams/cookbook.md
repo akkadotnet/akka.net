@@ -278,6 +278,28 @@ var multiGroups = messageAndTopic.GroupBy(2, tuple => tuple.Item2).Select(tuple 
 });
 ```
 
+### Batching Lookups Into Fewer Queries
+
+**Situation:** Many callers each look up one row by its id. A query for each caller is slow, and most of the time they could share one.
+
+The stream collects the requests that arrive while a query is running, and loads their rows with the next one:
+
+[!code-csharp[BatchingLookup](../../../src/core/Akka.Docs.Tests/Streams/BatchingLookupDocTests.cs?name=batching-lookup)]
+
+* ``GroupBy`` creates a fixed number of partitions, not a substream for each id. This limits the number of queries that run at the same
+  time to four.
+* ``SelectAsync(1, ...)`` runs one query at a time in each partition. While it is busy, it creates the backpressure that makes ``Batch``
+  collect requests. If no query is running, a request is passed on immediately.
+* The bounded channel makes callers wait when requests arrive faster than they can be answered.
+
+A caller must never wait for an answer that can't come:
+
+* Every request in a batch gets an answer, including those that the query returned no row for.
+* If a query fails, only the callers of that batch get the exception. The stream keeps running.
+* If the stream itself stops, for example because its materializer is shut down, the queue is closed. Callers that are still waiting
+  get an exception, and so do later ones.
+* ``DisposeAsync`` stops the lookup in an orderly way. It accepts no new requests, but answers the earlier ones first.
+
 ## Working with Graphs
 
 In this collection we show recipes that use stream graph elements to achieve various goals.
