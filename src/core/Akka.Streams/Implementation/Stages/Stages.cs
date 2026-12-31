@@ -582,6 +582,15 @@ namespace Akka.Streams.Implementation.Stages
                 FailStage(e);
             }
 
+            public override void PostStop()
+            {
+                if (!_promise.Task.IsCompleted && _promise.TrySetException(new AbruptStageTerminationException(this)))
+                {
+                    // The materialized task may be discarded; observe the fault to avoid a later UnobservedTaskException.
+                    _ = _promise.Task.Exception;
+                }
+            }
+
             public override void PreStart() => Pull(_stage._in);
         }
 
@@ -669,6 +678,14 @@ namespace Akka.Streams.Implementation.Stages
                 FailStage(e);
             }
 
+            public override void PostStop()
+            {
+                if (!_promise.Task.IsCompleted && _promise.TrySetException(new AbruptStageTerminationException(this)))
+                {
+                    // The materialized task may be discarded; observe the fault to avoid a later UnobservedTaskException.
+                    _ = _promise.Task.Exception;
+                }
+            }
 
             public override void PreStart() => Pull(_stage._in);
         }
