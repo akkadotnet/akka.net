@@ -406,8 +406,8 @@ public sealed partial class AkkaSerializerGenerator
     /// type in <paramref name="compilation"/> EXACTLY ONCE -- not once per protocol, and not once
     /// per serializer, as the pre-S5 shape inside <c>ValidateProtocolCoverage</c> did -- testing
     /// each non-abstract class/struct candidate against every requested protocol key at once and
-    /// bucketing the UNMARKED matches. A marked candidate is skipped immediately, before any
-    /// <see cref="TypeKey"/> is built for it or any protocol membership is even tested -- there is
+    /// bucketing the UNMARKED matches. Attributes are read only for a candidate that matches a key,
+    /// and a marked match is then dropped before a <see cref="TypeKey"/> is built for it -- there is
     /// nothing for this walk to do with a marked type at all, since every marked local message
     /// already has its own cached fact (see <see cref="ComputeLocalMarkedImplementorsFromMessages"/>,
     /// which needs no symbol walk of its own). Returns one entry per <paramref name="protocolKeys"/>
@@ -440,6 +440,8 @@ public sealed partial class AkkaSerializerGenerator
         foreach (var nestedValueKey in nestedValueKeys)
             nestedValueSubclasses[nestedValueKey] = new List<TypeKey>();
 
+        var matches = new List<List<TypeKey>>();
+
         // ONE pass over the source-declared types serves AKKASG029 (unmarked protocol implementors),
         // AKKASG048 (unmarked implementors of the union keys ComputeUnionKeys kept), and AKKASG052
         // (any subclass, marked or not, abstract or not, of a non-sealed nested value class).
@@ -462,33 +464,31 @@ public sealed partial class AkkaSerializerGenerator
             if (candidate.TypeKind is not (TypeKind.Class or TypeKind.Struct) || candidate.IsAbstract)
                 continue;
 
-            var isMarked = candidate.GetAttributes()
-                .Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.SerializableAttribute));
-
-            // A marked candidate is already a case wherever it belongs; nothing to report for it.
-            if (isMarked)
-                continue;
-
-            TypeKey? candidateKey = null;
+            // Reading attributes binds them, which costs far more than either membership test, and most
+            // types match no key at all. So find the matches first and read attributes only for those.
+            matches.Clear();
             foreach (var protocolKey in protocolKeys)
             {
                 if (ImplementsProtocol(candidate, protocolKey))
-                {
-                    candidateKey ??= TypeKey.FromSymbol(candidate);
-                    buckets[protocolKey].Add(candidateKey.Value);
-                }
+                    matches.Add(buckets[protocolKey]);
             }
 
             // A ref struct can never be converted to an interface or base type, so it can never
             // reach a union field.
             foreach (var unionKey in candidate.IsRefLikeType ? ImmutableArray<TypeKey>.Empty : unionKeys)
             {
-                if (!DerivesFromOrImplements(candidate, unionKey))
-                    continue;
-
-                candidateKey ??= TypeKey.FromSymbol(candidate);
-                unionUnmarked[unionKey].Add(candidateKey.Value);
+                if (DerivesFromOrImplements(candidate, unionKey))
+                    matches.Add(unionUnmarked[unionKey]);
             }
+
+            // A marked candidate is already a case wherever it belongs; nothing to report for it.
+            if (matches.Count == 0 || candidate.GetAttributes()
+                    .Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.SerializableAttribute)))
+                continue;
+
+            var candidateKey = TypeKey.FromSymbol(candidate);
+            foreach (var match in matches)
+                match.Add(candidateKey);
         }
 
         var unionHierarchies = unionKeys.IsEmpty && nestedValueKeys.IsEmpty
