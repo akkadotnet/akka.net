@@ -49,6 +49,8 @@ BEGIN
         Payload VARBINARY(MAX) NOT NULL,
         AttemptCount INT NOT NULL DEFAULT 0,
         RetryPolicy INT NOT NULL DEFAULT 0,
+        [Scope] NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL DEFAULT N''default'',
+        Revision BIGINT NOT NULL DEFAULT 0,
         LastFailureReason NVARCHAR(MAX) NULL,
         MaxDeliveryWindowTicks BIGINT NULL,
         DeliveryDeadlineUtc DATETIME2 NULL,
@@ -62,6 +64,8 @@ BEGIN
     );';
 
     EXEC(@CreateTableSql);
+    EXEC(N'CREATE INDEX IX_ScopeDue ON ' + @FullTableName + N' ([Scope], WhenUtc)
+        WHERE IsCompleted = 0 AND CompletionStatus = ''Pending'';');
     PRINT 'Created table: ' + @FullTableName
 
     DECLARE @IndexName1 NVARCHAR(500) = 'IX_' + @TableName + '_DueReminders';

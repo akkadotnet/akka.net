@@ -8,6 +8,7 @@ internal static class SqlBatchParameters
 {
     internal const int MaxUpsertedRemindersPerStatement = 120;
     internal const int MaxRemindersPerStatusUpdate = 300;
+    internal const int MaxVersionedDeliveriesPerStatement = 256;
 
     internal static class Prefixed
     {
@@ -30,6 +31,7 @@ internal static class SqlBatchParameters
     // the P_120_* slots. A slot can only represent one field within a statement.
     internal sealed class ParamHolder(string prefix)
     {
+        internal readonly BatchParameter Revision = new(prefix + "v", MaxRemindersPerStatusUpdate);
         internal readonly BatchParameter P_300_0 = new(prefix + "a", MaxRemindersPerStatusUpdate);
         internal readonly BatchParameter P_300_1 = new(prefix + "b", MaxRemindersPerStatusUpdate);
         internal readonly BatchParameter P_300_2 = new(prefix + "c", MaxRemindersPerStatusUpdate);
@@ -49,6 +51,7 @@ internal static class SqlBatchParameters
 
     internal sealed class OccurrenceParameters(ParamHolder slots)
     {
+        internal readonly BatchParameter Revision = slots.Revision;
         internal readonly BatchParameter Region = slots.P_300_0;
         internal readonly BatchParameter EntityId = slots.P_300_1;
         internal readonly BatchParameter Key = slots.P_300_2;

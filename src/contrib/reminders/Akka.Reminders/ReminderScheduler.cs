@@ -131,9 +131,21 @@ public sealed record ReminderSettings
 /// </summary>
 internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
 {
+    private readonly IReadOnlyDictionary<string, IActorRef>? _forwarding;
+    private readonly bool _distributedWritesEnabled;
+    private readonly TimeSpan? _refreshInterval;
+
     public ReminderScheduler(ReminderSettings settings, IShardRegionResolver shardRegionResolver,
         IReminderStorage storage, ITimeProvider timeProvider)
+        : this(settings, shardRegionResolver, storage, timeProvider, null, distributedWritesEnabled: false, refreshInterval: null) { }
+
+    public ReminderScheduler(ReminderSettings settings, IShardRegionResolver shardRegionResolver,
+        IReminderStorage storage, ITimeProvider timeProvider, IReadOnlyDictionary<string, IActorRef>? forwarding,
+        bool distributedWritesEnabled, TimeSpan? refreshInterval)
     {
+        _forwarding = forwarding;
+        _distributedWritesEnabled = distributedWritesEnabled;
+        _refreshInterval = refreshInterval;
         settings.Validate();
         Settings = settings;
         ShardRegionResolver = shardRegionResolver;
@@ -197,6 +209,9 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     private DateTimeOffset? _storageRecoveryAt;
     private DateTimeOffset? _fetchRetryNotBefore;
 
+    // A local write can only bring the current fetch or refresh timer forward.
+    private DateTimeOffset _nextFetchAt;
+
     /// <summary>
     /// The most older occurrences one early send ends. It bounds the keys a very short interval puts in one commit.
     /// </summary>
@@ -214,6 +229,11 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     private readonly ILoggingAdapter _log = Context.GetLogger();
 
     public IStash Stash { get; set; } = null!;
+
+    private sealed class RefreshOverview : INoSerializationVerificationNeeded
+    {
+        internal static readonly RefreshOverview Instance = new();
+    }
 
     private sealed class RestartBackoffTimer : INoSerializationVerificationNeeded
     {
@@ -302,7 +322,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         }
     }
 
-    private void TryScheduleFetchReminders()
+    private void TryScheduleFetchReminders(DateTimeOffset? hintedDueTime = null)
     {
         var now = TimeProvider.Now;
         var delay = TimeSpan.MaxValue;
@@ -323,12 +343,33 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
 
         if (_storageRecoveryAt is { } recoveryAt && recoveryAt - now < delay)
             delay = recoveryAt - now;
-        if (delay == TimeSpan.MaxValue)
+
+        if (hintedDueTime is { } due)
+        {
+            // Do not replace an already due timer under a stream of late hints.
+            if (due >= _nextFetchAt || _nextFetchAt <= now)
+                return;
+            delay = due - now;
+        }
+
+        // A fetch already refreshes the overview, so only poll when the next fetch is further away.
+        if (_refreshInterval is { } interval && delay > interval)
+        {
+            _nextFetchAt = now + interval;
+            Timers.StartSingleTimer(FetchReminders.Instance, RefreshOverview.Instance, interval);
             return;
+        }
+        if (delay == TimeSpan.MaxValue)
+        {
+            _nextFetchAt = DateTimeOffset.MaxValue;
+            return;
+        }
         if (_fetchRetryNotBefore is { } retryAt && retryAt - now > delay)
             delay = retryAt - now;
         if (delay < TimeSpan.Zero)
             delay = TimeSpan.Zero;
+        if (_distributedWritesEnabled)
+            _nextFetchAt = now + delay;
         Timers.StartSingleTimer(FetchReminders.Instance, FetchReminders.Instance, delay);
     }
 
@@ -660,8 +701,28 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// </summary>
     private void Scheduling(object message)
     {
+        // Older clients and registry lookups address the default singleton directly.
+        if (_forwarding != null && message is IReminderCommand or IReminderQuery
+            && _forwarding.TryGetValue(((IReminderProtocol)message).Entity.ShardRegionName, out var proxy))
+        {
+            proxy.Forward(message);
+            return;
+        }
+
         switch (message)
         {
+            case ReminderStoreChanged change:
+                if (_distributedWritesEnabled)
+                    TryScheduleFetchReminders(change.DueTimeUtc);
+                break;
+            case RefreshOverview:
+                RunTask(async () =>
+                {
+                    // A lost hint can leave an expired occurrence out of the pending overview.
+                    await ExpireRemindersAsync(TimeProvider.Now);
+                    await ReloadPendingOverviewAndScheduleFetchAsync();
+                });
+                break;
             case FetchReminders:
             {
                 // RunTask suspends the mailbox until the task ends, so two fetches cannot overlap.
@@ -685,69 +746,17 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                 var replyTo = Sender;
                 RunTask(async () =>
                 {
-                    using var cts = new CancellationTokenSource(Settings.StorageTimeout);
-                    var reminder = CreateScheduledReminder(scheduleSingle);
-                    if (!Enum.IsDefined(reminder.RetryPolicy)
-                        || (reminder.RetryPolicy == ReminderRetryPolicy.UntilAcknowledged && reminder.RepeatInterval.HasValue))
-                    {
-                        replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
-                            ReminderScheduleResponseCode.Error, "Unsupported retry policy for this reminder."), ActorRefs.NoSender);
-                        return;
-                    }
-                    if (reminder.RetryPolicy == ReminderRetryPolicy.UntilAcknowledged
-                        && (Settings.RetryBackoffBase <= TimeSpan.Zero || Settings.MaxRetryBackoff <= TimeSpan.Zero))
-                    {
-                        replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
-                            ReminderScheduleResponseCode.Error, "UntilAcknowledged requires positive retry backoff settings."), ActorRefs.NoSender);
-                        return;
-                    }
-                    if (reminder.RetryPolicy == ReminderRetryPolicy.UntilAcknowledged && Storage is not IReminderRetryPolicyStorage)
-                    {
-                        replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
-                            ReminderScheduleResponseCode.Error,
-                            "Retry policies require storage implementing IReminderRetryPolicyStorage."), ActorRefs.NoSender);
-                        return;
-                    }
-                    if (reminder.RepeatInterval.HasValue && Storage is not IConditionalReminderMutationStorage)
-                    {
-                        replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
-                            ReminderScheduleResponseCode.Error,
-                            "Recurring reminders require storage implementing IConditionalReminderMutationStorage."), ActorRefs.NoSender);
-                        return;
-                    }
                     try
                     {
-                        if (Storage is IReminderKeyLimitStorage keyLimitStorage &&
-                            keyLimitStorage.ValidateKey(reminder.Entity, reminder.Key) is { } validationError)
+                        using var cts = new CancellationTokenSource(Settings.StorageTimeout);
+                        var rejection = ReminderWrite.Validate(scheduleSingle, Settings, Storage, _log, ShardRegionResolver);
+                        if (rejection != null)
                         {
-                            replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
-                                ReminderScheduleResponseCode.InvalidKey, validationError), ActorRefs.NoSender);
+                            replyTo.Tell(rejection, ActorRefs.NoSender);
                             return;
                         }
 
-                        // validate that the ShardRegion exists
-                        var shardRegion = ShardRegionResolver.TryResolve(reminder.Entity);
-                        if (shardRegion is null)
-                        {
-                            replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
-                                ReminderScheduleResponseCode.ShardRegionNotFound,
-                                $"ShardRegion [{reminder.Entity.ShardRegionName}] not found"), ActorRefs.NoSender);
-                            return;
-                        }
-
-                        // fail now, not at delivery time (possibly after a restart), when the
-                        // envelope for this message type cannot be built (Native AOT, unregistered type)
-                        var messageType = reminder.Message.GetType();
-                        if (!ReminderEnvelopeFactory.CanCreate(messageType))
-                        {
-                            var error = ReminderEnvelopeFactory.NotRegisteredMessage(messageType);
-                            _log.Error("Rejected reminder {0}: {1}", scheduleSingle, error);
-                            replyTo.Tell(new ReminderProtocol.ReminderScheduled(scheduleSingle,
-                                ReminderScheduleResponseCode.Error, error), ActorRefs.NoSender);
-                            return;
-                        }
-
-                        // persist the reminder
+                        var reminder = ReminderWrite.Create(scheduleSingle, Settings);
                         var r = await Storage.ScheduleReminderAsync(reminder, cts.Token);
 
                         // bail out early if we couldn't schedule or if it was a no-op
@@ -1118,33 +1127,6 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     }
 
     /// <summary>
-    /// Computes the absolute UTC deadline for a reminder occurrence.
-    ///
-    /// Rules:
-    /// - No window, no repeat: null (infinite — retries until MaxDeliveryAttempts).
-    /// - Window set: due + window.
-    /// - Recurring: clamped to the next occurrence's due time (latest-only semantics).
-    /// - Both: min(due + window, next due).
-    /// </summary>
-    private static DateTimeOffset? ComputeDeliveryDeadlineUtc(
-        DateTimeOffset dueTimeUtc,
-        TimeSpan? repeatInterval,
-        TimeSpan? maxDeliveryWindow)
-    {
-        DateTimeOffset? deadline = null;
-        if (maxDeliveryWindow.HasValue)
-            deadline = dueTimeUtc.Add(maxDeliveryWindow.Value);
-
-        if (repeatInterval.HasValue)
-        {
-            var nextDue = dueTimeUtc.Add(repeatInterval.Value);
-            deadline = deadline.HasValue && deadline.Value < nextDue ? deadline.Value : nextDue;
-        }
-
-        return deadline;
-    }
-
-    /// <summary>
     /// Computes the <see cref="ReminderDeadline"/> to attach to the delivered
     /// <see cref="ReminderEnvelope"/>. This tells the recipient how long the
     /// current delivery attempt is relevant:
@@ -1189,24 +1171,6 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
         return reminder.Deadline;
     }
 
-    private ScheduledReminder CreateScheduledReminder(ReminderProtocol.ScheduleReminder scheduleReminder)
-    {
-        var dueTimeUtc = scheduleReminder.When.ToUniversalTime();
-        var maxDeliveryWindow = scheduleReminder.MaxDeliveryWindow ?? Settings.DefaultMaxDeliveryWindow;
-        return new ScheduledReminder(
-            scheduleReminder.Entity,
-            scheduleReminder.Key,
-            dueTimeUtc,
-            scheduleReminder.Message,
-            scheduleReminder.RepeatInterval,
-            MaxDeliveryWindow: maxDeliveryWindow,
-            DeliveryDeadlineUtc: ComputeDeliveryDeadlineUtc(
-                dueTimeUtc,
-                scheduleReminder.RepeatInterval,
-                maxDeliveryWindow),
-            OccurrenceDueTimeUtc: dueTimeUtc) { RetryPolicy = scheduleReminder.RetryPolicy };
-    }
-
     /// <summary>
     /// Creates the next occurrence for a recurring reminder: a NEW row with a new occurrence
     /// identity and a fresh retry budget. It is the earliest slot after the current one whose
@@ -1229,9 +1193,10 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             return reminder with
             {
                 When = nextDue,
+                Revision = null,
                 AttemptCount = 0,
                 LastFailureReason = null,
-                DeliveryDeadlineUtc = ComputeDeliveryDeadlineUtc(nextDue, interval, reminder.MaxDeliveryWindow),
+                DeliveryDeadlineUtc = ReminderWrite.ComputeDeliveryDeadlineUtc(nextDue, interval, reminder.MaxDeliveryWindow),
                 OccurrenceDueTimeUtc = nextDue
             };
         }
@@ -1588,6 +1553,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
             var recoveredFromProbe = false;
             var hasConditionalInserts = false;
             var batchOverview = batch.NextOverview;
+            HashSet<(ReminderEntity Entity, ReminderKey Key, DateTimeOffset DueTimeUtc)>? fetchedKeys = null;
 
             // Process the fetched batch in smaller chunks to cap duplicate blast radius
             // if writes fail after delivery.
@@ -1630,7 +1596,7 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                             reminder.Key,
                             reminder.DueTimeUtc,
                             completedAt,
-                            ReminderCompletionStatus.Expired));
+                            ReminderCompletionStatus.Expired) { ExpectedRevision = reminder.Revision });
                         chunkExpired += 1;
 
                         // Never deliver a stale occurrence late, but keep a recurring series alive.
@@ -1739,20 +1705,20 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                             reminder.Key,
                             reminder.DueTimeUtc,
                             completedAt,
-                            ackDeadline));
+                            ackDeadline) { ExpectedRevision = reminder.Revision });
                         deliveries.Add((shardRegion, reminder, ackDeadline));
                     }
                 }
 
-                // A stale recurring slot can roll forward onto a slot this chunk is already retrying.
-                // An unconditional successor upsert could undo the concurrent change the retry checks for.
-                if (conditionalRetries is { Count: > 0 } && (occurrencesToUpsert.Count > 0 || pendingInserts.Count > 0))
+                // A stale recurring slot can roll forward onto a row in this same fetch, even in
+                // another chunk. Rewriting that successor would invalidate our own observed revision.
+                if (batch.Reminders.Count > 1 && (chunkExpired > 0 || conditionalRetries is { Count: > 0 }) &&
+                    (occurrencesToUpsert.Count > 0 || pendingInserts.Count > 0))
                 {
-                    var retryKeys = conditionalRetries
-                        .Select(r => ToOccurrenceKey(r.Observed.Entity, r.Observed.Key, r.Observed.DueTimeUtc))
-                        .ToHashSet();
-                    occurrencesToUpsert.RemoveAll(r => retryKeys.Contains(ToOccurrenceKey(r.Entity, r.Key, r.DueTimeUtc)));
-                    pendingInserts.RemoveAll(r => retryKeys.Contains(ToOccurrenceKey(r.Entity, r.Key, r.DueTimeUtc)));
+                    fetchedKeys ??= batch.Reminders.Select(r => ToOccurrenceKey(r.Entity, r.Key, r.DueTimeUtc)).ToHashSet();
+                    occurrencesToUpsert.RemoveAll(r => r.AttemptCount == 0 &&
+                        fetchedKeys.Contains(ToOccurrenceKey(r.Entity, r.Key, r.DueTimeUtc)));
+                    pendingInserts.RemoveAll(r => fetchedKeys.Contains(ToOccurrenceKey(r.Entity, r.Key, r.DueTimeUtc)));
                 }
 
                 // Phase 3: Commit all mutations in a single atomic batch BEFORE delivery.
@@ -1777,8 +1743,15 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
                             throw new NotSupportedException("Recurring reminders require storage implementing IConditionalReminderMutationStorage.");
                         using var mutationCts = new CancellationTokenSource(Settings.StorageTimeout);
                         var mutationResult = await Storage.CommitReminderMutationsAsync(mutationBatch, mutationCts.Token);
-                        if (!mutationResult)
-                            writeFailed = true;
+                        if (!mutationResult && mutationBatch.ChecksPendingRevision)
+                        {
+                            // A store can report false after committing. Keep the timeout armed in that case.
+                            TrackAckDeadlines(remindersToAwaitAck);
+                            _fetchRetryNotBefore = TimeProvider.Now.AddMilliseconds(25);
+                            await ReloadPendingOverviewAndScheduleFetchAsync();
+                            return;
+                        }
+                        writeFailed = !mutationResult;
                     }
                     catch (Exception ex)
                     {

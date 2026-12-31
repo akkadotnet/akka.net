@@ -33,8 +33,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="..\docs\migrations\retry-policy\*.sql"
-          Link="RetryPolicyMigrations\%(Filename)%(Extension)"
+    <None Include="..\docs\migrations\**\*.sql"
+          Link="Migrations\%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

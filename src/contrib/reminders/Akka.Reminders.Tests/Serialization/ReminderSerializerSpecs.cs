@@ -55,6 +55,15 @@ public partial class ReminderSerializerSpecs : Akka.Hosting.TestKit.TestKit
         Assert.Equal(message, deserialized);
     }
 
+    [Fact(DisplayName = "A distributed write hint preserves the due time in UTC ticks")]
+    public void Should_RoundTripStoreChange_When_UsingReminderSerializer()
+    {
+        var due = new DateTimeOffset(2026, 3, 20, 12, 0, 0, TimeSpan.FromHours(3)).AddTicks(7);
+        var hint = AssertAndReturn(new ReminderStoreChanged(due));
+        Assert.Equal(due, hint.DueTimeUtc);
+        Assert.Equal(TimeSpan.Zero, hint.DueTimeUtc.Offset);
+    }
+
     #region ReminderEnvelope
 
     [Fact]

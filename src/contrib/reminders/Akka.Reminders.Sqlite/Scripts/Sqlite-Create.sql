@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS scheduled_reminders (
     payload BLOB NOT NULL,
     attempt_count INTEGER NOT NULL DEFAULT 0,
     retry_policy INTEGER NOT NULL DEFAULT 0,
+    scope TEXT NOT NULL DEFAULT 'default',
+    revision INTEGER NOT NULL DEFAULT 0,
     last_failure_reason TEXT NULL,
     max_delivery_window_ticks INTEGER NULL,
     delivery_deadline_utc TEXT NULL,
@@ -44,3 +46,6 @@ WHERE is_completed = 1;
 CREATE INDEX IF NOT EXISTS ix_scheduled_reminders_awaiting_ack
 ON scheduled_reminders (ack_deadline_utc)
 WHERE completion_status = 'AwaitingAck' AND is_completed = 0;
+
+CREATE INDEX IF NOT EXISTS ix_scheduled_reminders_scope_due ON scheduled_reminders (scope, when_utc)
+WHERE is_completed = 0 AND completion_status = 'Pending';

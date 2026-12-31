@@ -18,6 +18,8 @@ public sealed class MySqlDialectSpecs
 
         Check(dialect.GetBatchUpsertRemindersSql(writes), writes * 14);
         Check(dialect.GetBatchConditionalRetriesSql(writes), writes * 12);
+        Check(dialect.GetBatchConditionalRetriesSql(writes, RetryGuard.AwaitingAck), writes * 10);
+        Assert.Contains("revision = `reminders`.revision + 1", dialect.GetBatchUpsertRemindersSql(writes));
         Check(dialect.GetBatchMarkCompletedSql(updates), updates * 4);
         Check(dialect.GetBatchMarkAsAwaitingAckSql(updates), updates * 6);
         Check(dialect.GetBatchAcknowledgeRemindersSql(updates), updates * 5);
@@ -70,6 +72,19 @@ public sealed class MySqlDialectSpecs
         Assert.DoesNotContain("t.completion_status IN", complete);
     }
 
+    [Fact(DisplayName = "Should_ReuseOnlyMatchingRetrySql_When_GuardsShareABatchSize")]
+    public void Should_ReuseOnlyMatchingRetrySql_When_GuardsShareABatchSize()
+    {
+        var dialect = new MySqlDialect("reminders");
+        RetryGuard[] guards = [RetryGuard.Pending, RetryGuard.Legacy, RetryGuard.AwaitingAck, RetryGuard.Migrated];
+        foreach (var guard in guards)
+        {
+            var sql = dialect.GetBatchConditionalRetriesSql(8, guard);
+            Assert.EndsWith($"AND {BatchSql.RetryPredicate(guard)};", sql);
+            Assert.Same(sql, dialect.GetBatchConditionalRetriesSql(8, guard));
+        }
+    }
+
     [Fact(DisplayName = "Should_IsolateTablesAndCounts_When_ReusingBatchSql")]
     public void Should_IsolateTablesAndCounts_When_ReusingBatchSql()
     {
@@ -92,7 +107,7 @@ public sealed class MySqlDialectSpecs
         var dialect = new MySqlDialect("shared");
         var reference = new MySqlDialect("shared");
         var counts = new[] { 1, 9, 100, 113, 120 };
-        var expected = counts.Select(reference.GetBatchConditionalRetriesSql).ToArray();
+        var expected = counts.Select(count => reference.GetBatchConditionalRetriesSql(count)).ToArray();
 
         Parallel.For(0, 100, i =>
         {

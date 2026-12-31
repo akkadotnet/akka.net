@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Cluster.Tools.Singleton;
 using Akka.Event;
@@ -8,7 +10,7 @@ namespace Akka.Reminders;
 /// <summary>
 /// Extension methods for configuring Akka.Reminders with Akka.Hosting.
 /// </summary>
-public static class AkkaHostingExtensions
+public static partial class AkkaHostingExtensions
 {
     /// <summary>
     /// Registers the <see cref="Serialization.ReminderSerializer"/> for all
@@ -29,6 +31,10 @@ public static class AkkaHostingExtensions
     /// <param name="role">The cluster role where the reminder scheduler singleton should run.</param>
     /// <param name="configure">Optional action to configure the reminders system using a fluent builder.</param>
     /// <returns>The builder for method chaining.</returns>
+    /// <remarks>
+    /// Use <see cref="ReminderConfigurationBuilder.WithScheduler"/> to register one scheduler per role.
+    /// Configure the same mappings on every node. Unmapped regions use the default role.
+    /// </remarks>
     /// <example>
     /// <code>
     /// builder.WithReminders("reminder-host", reminders => reminders
@@ -47,6 +53,11 @@ public static class AkkaHostingExtensions
         var reminderBuilder = new ReminderConfigurationBuilder();
         reminderBuilder.WithRole(role);
         configure?.Invoke(reminderBuilder);
+
+        if (reminderBuilder.Schedulers.Count != 0 || reminderBuilder.DistributedWritesEnabled)
+            return AddRoleSchedulers(builder, role, reminderBuilder);
+
+        EnsureNoRoleSchedulers(builder);
         var setup = reminderBuilder.Build();
 
         // Register the reminder serializer for all IReminderWireMessage types.
@@ -148,8 +159,11 @@ public static class AkkaHostingExtensions
         this AkkaConfigurationBuilder builder,
         Action<LocalReminderConfigurationBuilder>? configure = null)
     {
+        EnsureNoRoleSchedulers(builder);
+
         var localBuilder = new LocalReminderConfigurationBuilder();
         configure?.Invoke(localBuilder);
+        builder.AddSetup(new LocalReminderSetup());
 
         // Register the reminder serializer for all IReminderWireMessage types.
         RegisterReminderSerializer(builder);

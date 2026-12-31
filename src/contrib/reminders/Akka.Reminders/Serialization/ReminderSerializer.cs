@@ -1,5 +1,6 @@
 #nullable enable
 
+using System.Buffers.Binary;
 using System.Text;
 using Akka.Actor;
 using Akka.Reminders.Storage;
@@ -125,6 +126,7 @@ namespace Akka.Reminders.Serialization;
 /// </remarks>
 public sealed class ReminderSerializer : SerializerWithStringManifest
 {
+    private const string ReminderStoreChangedManifest = "rsc";
     private const string ReminderEnvelopeManifest = "re";
     private const string ReminderAckManifest = "ra";
     private const string ReminderAckResponseManifest = "rar";
@@ -165,6 +167,7 @@ public sealed class ReminderSerializer : SerializerWithStringManifest
     /// <inheritdoc />
     public override string Manifest(object o) => o switch
     {
+        ReminderStoreChanged => ReminderStoreChangedManifest,
         ReminderEnvelope => ReminderEnvelopeManifest,
         ReminderProtocol.ReminderAck => ReminderAckManifest,
         ReminderProtocol.ReminderAckResponse => ReminderAckResponseManifest,
@@ -185,6 +188,7 @@ public sealed class ReminderSerializer : SerializerWithStringManifest
     /// <inheritdoc />
     public override byte[] ToBinary(object obj) => obj switch
     {
+        ReminderStoreChanged change => SerializeReminderStoreChanged(change),
         ReminderEnvelope envelope => SerializeReminderEnvelope(envelope),
         ReminderProtocol.ReminderAck ack => SerializeReminderAck(ack),
         ReminderProtocol.ReminderAckResponse ackResponse => SerializeReminderAckResponse(ackResponse),
@@ -205,6 +209,8 @@ public sealed class ReminderSerializer : SerializerWithStringManifest
     /// <inheritdoc />
     public override object FromBinary(byte[] bytes, string manifest) => manifest switch
     {
+        ReminderStoreChangedManifest => new ReminderStoreChanged(
+            new DateTimeOffset(BinaryPrimitives.ReadInt64LittleEndian(bytes), TimeSpan.Zero)),
         ReminderEnvelopeManifest => DeserializeReminderEnvelope(bytes),
         ReminderAckManifest => DeserializeReminderAck(bytes),
         ReminderAckResponseManifest => DeserializeReminderAckResponse(bytes),
@@ -224,6 +230,13 @@ public sealed class ReminderSerializer : SerializerWithStringManifest
         GetRemindersManifest => DeserializeGetReminders(bytes),
         _ => throw new ArgumentException($"{nameof(ReminderSerializer)} does not recognize manifest [{manifest}]", nameof(manifest))
     };
+
+    private static byte[] SerializeReminderStoreChanged(ReminderStoreChanged change)
+    {
+        var bytes = new byte[sizeof(long)];
+        BinaryPrimitives.WriteInt64LittleEndian(bytes, change.DueTimeUtc.UtcTicks);
+        return bytes;
+    }
 
     private byte[] SerializeReminderEnvelope(ReminderEnvelope envelope)
     {

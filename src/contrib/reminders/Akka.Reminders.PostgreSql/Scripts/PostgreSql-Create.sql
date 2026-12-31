@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS reminders.scheduled_reminders (
     payload BYTEA NOT NULL,
     attempt_count INTEGER NOT NULL DEFAULT 0,
     retry_policy INTEGER NOT NULL DEFAULT 0,
+    scope VARCHAR(255) NOT NULL DEFAULT 'default',
+    revision BIGINT NOT NULL DEFAULT 0,
     last_failure_reason TEXT NULL,
     max_delivery_window_ticks BIGINT NULL,
     delivery_deadline_utc TIMESTAMP WITH TIME ZONE NULL,
@@ -52,6 +54,9 @@ WHERE is_completed = TRUE;
 CREATE INDEX IF NOT EXISTS ix_scheduled_reminders_awaiting_ack
 ON reminders.scheduled_reminders (ack_deadline_utc)
 WHERE completion_status = 'AwaitingAck' AND is_completed = FALSE;
+
+CREATE INDEX IF NOT EXISTS ix_scheduled_reminders_scope_due ON reminders.scheduled_reminders (scope, when_utc)
+WHERE is_completed = FALSE AND completion_status = 'Pending';
 
 -- Display confirmation
 DO $$

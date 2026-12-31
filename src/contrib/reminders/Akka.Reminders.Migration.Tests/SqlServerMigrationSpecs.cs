@@ -197,11 +197,8 @@ VALUES
         await ExecuteSqlAsync(connStr, MigrationSql);
 
         using var migrationTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var policySql = await File.ReadAllTextAsync(
-            Path.Combine(AppContext.BaseDirectory, "RetryPolicyMigrations", "sql-server.sql"), migrationTimeout.Token);
-        await ExecuteSqlAsync(connStr, policySql, migrationTimeout.Token);
-        // Public SQL Server/PostgreSQL scripts must remain safe to repeat.
-        await ExecuteSqlAsync(connStr, policySql, migrationTimeout.Token);
+        await using (var connection = new SqlConnection(connStr))
+            await MigrationScripts.ApplyAsync(connection, "sql-server.sql", migrationTimeout.Token);
 
         // Mark the seed row as completed so it doesn't interfere with API tests
         // (its payload isn't valid Akka serialization — it exists only to test the migration backfill)
@@ -227,7 +224,7 @@ VALUES
         }
     }
 
-    [Fact(DisplayName = "Should_PreserveDueTimeAndUseBoundedPolicy_When_MigratingExistingRows")]
+    [Fact(DisplayName = "Should_PreserveDueTimeAndBackfillDefaults_When_MigratingExistingRows")]
     public async Task MigratedData_ShouldHaveDueTimeEqualToWhenUtc()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -237,7 +234,7 @@ VALUES
         await using var conn = new Microsoft.Data.SqlClient.SqlConnection(_container!.GetConnectionString());
         await conn.OpenAsync(ct);
         await using var cmd = new Microsoft.Data.SqlClient.SqlCommand(
-            "SELECT WhenUtc, DueTimeUtc, RetryPolicy FROM [reminders].[scheduled_reminders] WHERE ReminderKey = 'seed-reminder'",
+            "SELECT WhenUtc, DueTimeUtc, RetryPolicy, [Scope], Revision FROM [reminders].[scheduled_reminders] WHERE ReminderKey = 'seed-reminder'",
             conn);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         Assert.True(await reader.ReadAsync(ct));
@@ -245,6 +242,8 @@ VALUES
         var dueTimeUtc = reader.GetDateTime(1);
         Assert.Equal(whenUtc, dueTimeUtc);
         Assert.Equal((int)ReminderRetryPolicy.UseConfiguredAttemptLimit, reader.GetInt32(2));
+        Assert.Equal("default", reader.GetString(3));
+        Assert.Equal(0L, reader.GetInt64(4));
     }
 
     [Theory(DisplayName = "Should_PreserveRetryPolicy_When_SchedulingOnManuallyMigratedSchema")]
@@ -271,10 +270,10 @@ VALUES
         var result = await _storage!.ScheduleReminderAsync(reminder, ct);
         Assert.Equal(ReminderScheduleResponseCode.Success, result.ResponseCode);
         Assert.Equal(retryPolicy, result.OriginalCommand.RetryPolicy);
-        // Reapplying the public script must preserve opted-in values as well as bounded rows.
-        var policySql = await File.ReadAllTextAsync(
-            Path.Combine(AppContext.BaseDirectory, "RetryPolicyMigrations", "sql-server.sql"), ct);
-        await ExecuteSqlAsync(_container!.GetConnectionString(), policySql, ct);
+
+        // Reapplying the public scripts must preserve opted-in values as well as bounded rows.
+        await using (var connection = new SqlConnection(_container!.GetConnectionString()))
+            await MigrationScripts.ApplyAsync(connection, "sql-server.sql", ct);
 
         var fetched = await _storage.GetRemindersForEntityAsync(entity, ct: ct);
         var stored = Assert.Single(fetched);
@@ -308,11 +307,15 @@ VALUES
 
         var targetReminder = pending.Reminders.FirstOrDefault(r => r.Key == key);
         Assert.NotNull(targetReminder);
+        Assert.Equal(1L, targetReminder.Revision);
 
         // Move to AwaitingAck via CommitReminderMutationsAsync
         var deliveredAt = now;
         var ackDeadline = now.AddMinutes(5);
-        var awaitingAck = new AwaitingAckReminder(entity, key, targetReminder.DueTimeUtc, deliveredAt, ackDeadline);
+        var awaitingAck = new AwaitingAckReminder(entity, key, targetReminder.DueTimeUtc, deliveredAt, ackDeadline)
+        {
+            ExpectedRevision = targetReminder.Revision
+        };
         var batch = new ReminderMutationBatch([], [], [awaitingAck]);
         var commitResult = await _storage.CommitReminderMutationsAsync(batch, default);
         Assert.True(commitResult);

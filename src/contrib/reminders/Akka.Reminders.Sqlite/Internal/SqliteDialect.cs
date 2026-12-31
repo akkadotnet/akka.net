@@ -13,13 +13,19 @@ internal sealed class SqliteDialect
 {
     public static readonly SqliteDialect Instance = new();
 
-    private const string InitialState = ", 0, NULL, 'Pending', NULL, NULL";
-    private static readonly BatchSql Upserts = BatchSql.UpsertRows(true, InitialState);
-    private static readonly BatchSql LegacyUpserts = BatchSql.UpsertRows(false, InitialState);
-    private static readonly BatchSql Predicates = BatchSql.Rows(static (sql, i) =>
+    private SqliteDialect() { }
+
+    private const string InitialState = ", 0, NULL, 'Pending', NULL, NULL, @Scope, 1";
+    private static readonly BatchSql Upserts = BatchSql.UpsertRows(InitialState);
+    private static readonly BatchSql Predicates = BuildPredicates(false);
+    private static readonly BatchSql VersionedPredicates = BuildPredicates(true);
+
+    private static BatchSql BuildPredicates(bool checkRevision) => BatchSql.Rows((sql, i) =>
     {
         sql.Append('(');
         AppendOccurrence(sql, i);
+        if (checkRevision)
+            sql.Append($" AND revision = {Occurrence.Revision[i]}");
         sql.Append(')');
     }, " OR ");
 
@@ -42,8 +48,6 @@ internal sealed class SqliteDialect
             sql.Append($" THEN {parameter[i]}");
         }, "\n                ");
 
-    private SqliteDialect() { }
-
     internal static string QuoteIdentifier(string name) => $"\"{name.Replace("\"", "\"\"")}\"";
 
     public string GetCreateTableSql(string tableName)
@@ -63,6 +67,8 @@ internal sealed class SqliteDialect
                 payload BLOB NOT NULL,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
                 retry_policy INTEGER NOT NULL DEFAULT 0,
+                scope TEXT NOT NULL DEFAULT 'default',
+                revision INTEGER NOT NULL DEFAULT 0,
                 last_failure_reason TEXT NULL,
                 max_delivery_window_ticks INTEGER NULL,
                 delivery_deadline_utc TEXT NULL,
@@ -89,21 +95,21 @@ internal sealed class SqliteDialect
             """;
     }
 
-    public string GetBatchUpsertRemindersSql(string tableName, int count, bool insertIfAbsent = false, bool includeRetryPolicy = true)
+    public string GetBatchUpsertRemindersSql(string tableName, int count, bool insertIfAbsent = false)
     {
         var fullTableName = QuoteIdentifier(tableName);
-        var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
-        var values = (includeRetryPolicy ? Upserts : LegacyUpserts).Get(count);
+        var values = Upserts.Get(count);
 
         var onConflict = insertIfAbsent ? "DO NOTHING" : $"""
             DO UPDATE SET
+                revision = revision + 1,
                 when_utc = excluded.when_utc,
                 repeat_interval_ticks = excluded.repeat_interval_ticks,
                 serializer_id = excluded.serializer_id,
                 manifest = excluded.manifest,
                 payload = excluded.payload,
                 attempt_count = excluded.attempt_count,
-                {(includeRetryPolicy ? "retry_policy = excluded.retry_policy," : "")}
+                retry_policy = excluded.retry_policy,
                 last_failure_reason = excluded.last_failure_reason,
                 max_delivery_window_ticks = excluded.max_delivery_window_ticks,
                 delivery_deadline_utc = excluded.delivery_deadline_utc,
@@ -117,9 +123,9 @@ internal sealed class SqliteDialect
         return $"""
             INSERT INTO {fullTableName}
                 (shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
-                 serializer_id, manifest, payload, attempt_count, {retryPolicyColumn}last_failure_reason,
+                 serializer_id, manifest, payload, attempt_count, retry_policy, last_failure_reason,
                  max_delivery_window_ticks, delivery_deadline_utc,
-                 is_completed, completed_at_utc, completion_status, delivered_at_utc, ack_deadline_utc)
+                 is_completed, completed_at_utc, completion_status, delivered_at_utc, ack_deadline_utc, scope, revision)
             VALUES
                 {values}
             ON CONFLICT (shard_region_name, entity_id, reminder_key, due_time_utc)
@@ -127,20 +133,19 @@ internal sealed class SqliteDialect
             """;
     }
 
-    public string GetSelectDueRemindersSql(string tableName, int maxCount, bool includeRetryPolicy = true)
+    public string GetSelectDueRemindersSql(string tableName, int maxCount, SqlSchedulerScope scope)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
         var fullTableName = QuoteIdentifier(tableName);
-        var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
 
         return $"""
             SELECT shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
-                   serializer_id, manifest, payload, attempt_count, {retryPolicyColumn}last_failure_reason,
-                   max_delivery_window_ticks, delivery_deadline_utc
+                   serializer_id, manifest, payload, attempt_count, retry_policy, last_failure_reason,
+                   max_delivery_window_ticks, delivery_deadline_utc, revision
             FROM {fullTableName}
-            WHERE is_completed = 0
+            WHERE {scope.Predicate}is_completed = 0
               AND completion_status = 'Pending'
               AND when_utc <= @UntilDeadline
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL)
@@ -149,15 +154,17 @@ internal sealed class SqliteDialect
             """;
     }
 
-    public string GetBatchConditionalRetriesSql(string tableName, int count)
+    public string GetBatchConditionalRetriesSql(string tableName, int count, RetryGuard guard = RetryGuard.Legacy)
     {
         var fullTableName = QuoteIdentifier(tableName);
-        var values = BatchSql.RetryRows.Get(count);
+        var expected = BatchSql.UsesRevision(guard) ? "expected_revision" : "expected_when, expected_attempt, expected_ack";
+        var values = (BatchSql.UsesRevision(guard) ? BatchSql.VersionedRetryRows : BatchSql.RetryRows).Get(count);
 
         return $"""
-            WITH v(region, entity, reminder, due, expected_when, expected_attempt, expected_ack, retry_at, retry_attempt, reason, status, completed_at) AS (VALUES {values})
+            WITH v(region, entity, reminder, due, {expected}, retry_at, retry_attempt, reason, status, completed_at) AS (VALUES {values})
             UPDATE {fullTableName} AS t
-            SET when_utc = v.retry_at,
+            SET revision = t.revision + 1,
+                when_utc = v.retry_at,
                 attempt_count = v.retry_attempt,
                 last_failure_reason = v.reason,
                 completion_status = v.status,
@@ -169,17 +176,15 @@ internal sealed class SqliteDialect
             WHERE t.shard_region_name = v.region AND t.entity_id = v.entity
               AND t.reminder_key = v.reminder AND t.due_time_utc = v.due
               AND t.is_completed = 0
-              AND ((t.completion_status = 'AwaitingAck' AND t.ack_deadline_utc = v.expected_ack)
-                   OR (t.completion_status = 'Pending' AND v.expected_ack IS NULL
-                       AND t.when_utc = v.expected_when AND t.attempt_count = v.expected_attempt));
+              AND {BatchSql.RetryPredicate(guard)};
             """;
     }
 
-    public string GetBatchMarkCompletedSql(string tableName, int count, bool activeOnly = false)
+    public string GetBatchMarkCompletedSql(string tableName, int count, bool activeOnly = false, bool checkRevision = false)
     {
         var fullTableName = QuoteIdentifier(tableName);
 
-        var predicates = Predicates.Get(count);
+        var predicates = (checkRevision ? VersionedPredicates : Predicates).Get(count);
 
         return $"""
             UPDATE {fullTableName}
@@ -188,11 +193,13 @@ internal sealed class SqliteDialect
                 completion_status = @CompletionStatus,
                 delivered_at_utc = NULL,
                 ack_deadline_utc = NULL
-            WHERE ({predicates}){(activeOnly ? " AND completion_status IN ('Pending', 'AwaitingAck')" : "")};
+            WHERE ({predicates})
+              {(checkRevision ? "AND is_completed = 0 AND completion_status = 'Pending'" : "")}
+              {(activeOnly ? "AND completion_status IN ('Pending', 'AwaitingAck')" : "")};
             """;
     }
 
-    public string GetExpireRemindersSql(string tableName)
+    public string GetExpireRemindersSql(string tableName, SqlSchedulerScope scope)
     {
         var fullTableName = QuoteIdentifier(tableName);
 
@@ -203,45 +210,45 @@ internal sealed class SqliteDialect
                 completion_status = 'Expired',
                 delivered_at_utc = NULL,
                 ack_deadline_utc = NULL
-            WHERE is_completed = 0
+            WHERE {scope.Predicate}is_completed = 0
               AND delivery_deadline_utc IS NOT NULL
               AND delivery_deadline_utc <= @Now
               AND (completion_status <> 'Pending' OR repeat_interval_ticks IS NULL);
             """;
     }
 
-    public string GetCleanupSql(string tableName)
+    public string GetCleanupSql(string tableName, SqlSchedulerScope scope)
     {
         var fullTableName = QuoteIdentifier(tableName);
 
         return $"""
             DELETE FROM {fullTableName}
-            WHERE is_completed = 1
+            WHERE {scope.Predicate}is_completed = 1
               AND completed_at_utc < @OlderThan;
             """;
     }
 
-    public string GetOverviewAggregateSql(string tableName)
+    public string GetOverviewAggregateSql(string tableName, SqlSchedulerScope scope)
     {
         var fullTableName = QuoteIdentifier(tableName);
 
         return $"""
             SELECT COUNT(*) AS total_count, MIN(when_utc) AS next_when_utc
             FROM {fullTableName}
-            WHERE is_completed = 0
+            WHERE {scope.Predicate}is_completed = 0
               AND completion_status = 'Pending'
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL);
             """;
     }
 
-    public string GetNextReminderTimeSql(string tableName)
+    public string GetNextReminderTimeSql(string tableName, SqlSchedulerScope scope)
     {
         var fullTableName = QuoteIdentifier(tableName);
 
         return $"""
             SELECT when_utc
             FROM {fullTableName}
-            WHERE is_completed = 0
+            WHERE {scope.Predicate}is_completed = 0
               AND completion_status = 'Pending'
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL)
             ORDER BY when_utc ASC
@@ -284,14 +291,13 @@ internal sealed class SqliteDialect
             """;
     }
 
-    public string GetFetchRemindersSql(string tableName, bool includeRetryPolicy = true, bool paged = true)
+    public string GetFetchRemindersSql(string tableName, bool paged = true)
     {
         var fullTableName = QuoteIdentifier(tableName);
-        var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
 
         return $"""
             SELECT shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
-                   serializer_id, manifest, payload, attempt_count, {retryPolicyColumn}last_failure_reason,
+                   serializer_id, manifest, payload, attempt_count, retry_policy, last_failure_reason,
                    max_delivery_window_ticks, delivery_deadline_utc
             FROM {fullTableName}
             WHERE shard_region_name = @ShardRegionName
@@ -304,10 +310,10 @@ internal sealed class SqliteDialect
             """;
     }
 
-    public string GetBatchMarkAsAwaitingAckSql(string tableName, int count)
+    public string GetBatchMarkAsAwaitingAckSql(string tableName, int count, bool checkRevision = false)
     {
         var fullTableName = QuoteIdentifier(tableName);
-        var predicates = Predicates.Get(count);
+        var predicates = (checkRevision ? VersionedPredicates : Predicates).Get(count);
         var deliveredCases = DeliveredCases.Get(count);
         var ackCases = AckCases.Get(count);
 
@@ -328,20 +334,19 @@ internal sealed class SqliteDialect
             """;
     }
 
-    public string GetTimedOutAckRemindersSql(string tableName, int maxCount, bool includeRetryPolicy = true)
+    public string GetTimedOutAckRemindersSql(string tableName, int maxCount, SqlSchedulerScope scope)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
         var fullTableName = QuoteIdentifier(tableName);
-        var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
 
         return $"""
             SELECT shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
-                   serializer_id, manifest, payload, attempt_count, {retryPolicyColumn}last_failure_reason,
-                   max_delivery_window_ticks, delivery_deadline_utc, ack_deadline_utc
+                   serializer_id, manifest, payload, attempt_count, retry_policy, last_failure_reason,
+                   max_delivery_window_ticks, delivery_deadline_utc, ack_deadline_utc, revision
             FROM {fullTableName}
-            WHERE completion_status = 'AwaitingAck'
+            WHERE {scope.Predicate}completion_status = 'AwaitingAck'
               AND is_completed = 0
               AND ack_deadline_utc <= @Now
             ORDER BY ack_deadline_utc ASC

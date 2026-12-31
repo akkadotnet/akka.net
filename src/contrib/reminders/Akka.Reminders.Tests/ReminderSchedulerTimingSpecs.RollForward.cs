@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Reminders.Sqlite;
 using Akka.Reminders.Sqlite.Configuration;
@@ -247,6 +249,31 @@ public partial class ReminderSchedulerTimingSpecs
         Assert.Equal(ReminderCompletionStatus.Pending, (await StatusAsync(scheduler, entity, key, due))?.CompletionStatus);
         Assert.Equal(t0.AddSeconds(-1), await NextDeliveryAsync(region));
         Assert.Equal(ReminderCompletionStatus.Expired, (await StatusAsync(scheduler, entity, key, due))?.CompletionStatus);
+    }
+
+    [Theory(DisplayName = "A stale recurring row preserves the revision of a successor in the same fetch")]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Should_DeliverAlreadyFetchedSuccessor_When_StaleOccurrenceRollsForward(int chunkSize)
+    {
+        var storage = CreateStorage("sqlite");
+        var entity = new ReminderEntity("overlap-region", "e1");
+        var key = new ReminderKey("overlap");
+        var region = CreateTestProbe();
+        _resolver.RegisterShardRegion(entity.ShardRegionName, region);
+        var interval = TimeSpan.FromSeconds(10);
+        var due = VirtualTime.Now.AddSeconds(-1);
+        var stale = new ScheduledReminder(entity, key, due - interval, "old", interval, DeliveryDeadlineUtc: due);
+        var current = new ScheduledReminder(entity, key, due, "current", interval, DeliveryDeadlineUtc: due + interval);
+        Assert.True(await storage.UpsertReminderOccurrencesAsync([stale, current], Ct));
+
+        var settings = DedicatedSettings() with { DeliveryCommitChunkSize = chunkSize };
+        var scheduler = StartScheduler(settings, storage, "overlap");
+        await StatusAsync(scheduler, entity, key, due);
+        Assert.Equal(due, await NextDeliveryAsync(region));
+        var claimed = await storage.GetAwaitingAckReminderAsync(entity, key, due, Ct);
+        Assert.Equal("current", claimed?.Message);
+        Assert.Equal(1L, claimed?.Revision);
     }
 
     [Theory]

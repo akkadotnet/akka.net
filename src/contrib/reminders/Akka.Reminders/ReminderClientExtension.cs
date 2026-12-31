@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Hosting;
@@ -7,23 +9,30 @@ namespace Akka.Reminders;
 
 /// <summary>
 /// <see cref="IExtension"/> for creating <see cref="IReminderClient"/> instances
-/// that communicate with the reminder scheduler singleton.
+/// that route commands to the appropriate reminder scheduler or local writer.
 /// </summary>
 public sealed class ReminderClientExtension : IExtension
 {
-    private readonly ExtendedActorSystem _system;
+    private readonly IReadOnlyDictionary<string, IActorRef>? _proxiesByRegion;
     private readonly Lazy<IActorRef> _schedulerProxy;
+    private readonly IActorRef? _writer;
 
     public ReminderClientExtension(ExtendedActorSystem system)
     {
-        _system = system;
+        var setup = system.Settings.Setup.Get<ReminderSchedulersSetup>();
+        if (setup.HasValue)
+        {
+            var routes = ReminderSchedulerRoutes.GetOrCreate(system, setup.Value);
+            _proxiesByRegion = routes.ByRegion;
+            _writer = routes.Writer;
+            _schedulerProxy = new Lazy<IActorRef>(routes.Default);
+            return;
+        }
 
-        // Lazy initialization of the scheduler proxy
-        // This allows the extension to be created before WithReminders() completes
-        // and provides a clear error message if WithReminders() was never called
+        // Single and local schedulers register their proxy during hosting startup.
         _schedulerProxy = new Lazy<IActorRef>(() =>
         {
-            var registry = ActorRegistry.For(_system);
+            var registry = ActorRegistry.For(system);
             if (!registry.TryGet<ReminderSchedulerProxy>(out var proxy))
             {
                 throw new ConfigurationException(
@@ -42,8 +51,14 @@ public sealed class ReminderClientExtension : IExtension
     /// <returns>A client instance bound to the specified entity.</returns>
     public IReminderClient CreateClient(ReminderEntity entity)
     {
-        // Proxy access is lazy - only fails here if WithReminders() wasn't called
-        return new ReminderClient(_schedulerProxy.Value, entity);
+        return new ReminderClient(ResolveProxy(entity), entity, _writer);
+    }
+
+    private IActorRef ResolveProxy(ReminderEntity entity)
+    {
+        return _proxiesByRegion != null && _proxiesByRegion.TryGetValue(entity.ShardRegionName, out var proxy)
+            ? proxy
+            : _schedulerProxy.Value;
     }
 
     /// <summary>
@@ -66,18 +81,21 @@ public sealed class ReminderClientExtension : IExtension
     private static readonly TimeSpan AckTimeout = TimeSpan.FromSeconds(15);
 
     /// <summary>
-    /// Helper method to send a command to the scheduler proxy with error handling.
+    /// Sends a command to the configured writer or scheduler proxy with error handling.
     /// Uses <paramref name="timeout"/> for the Ask call; defaults to 5 seconds when not specified.
     /// </summary>
-    private async Task<TResponse> SendToSchedulerAsync<TCommand, TResponse>(
+    private async Task<TResponse> SendAsync<TCommand, TResponse>(
         TCommand command,
         CancellationToken ct,
         Func<string, TResponse> errorFactory,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null) where TCommand : IReminderProtocol
     {
         try
         {
-            var response = await _schedulerProxy.Value.Ask<TResponse>(
+            var target = _writer != null && command is ReminderProtocol.ScheduleReminder
+                ? _writer
+                : ResolveProxy(command.Entity);
+            var response = await target.Ask<TResponse>(
                 command,
                 timeout ?? TimeSpan.FromSeconds(5),
                 ct);
@@ -124,7 +142,7 @@ public sealed class ReminderClientExtension : IExtension
             message,
             RepeatInterval: null,
             MaxDeliveryWindow: maxDeliveryWindow);
-        var response = await SendToSchedulerAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
+        var response = await SendAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
             command,
             ct,
             errorMessage => new ReminderProtocol.ReminderScheduled(
@@ -200,7 +218,7 @@ public sealed class ReminderClientExtension : IExtension
             message,
             RepeatInterval: interval,
             MaxDeliveryWindow: maxDeliveryWindow);
-        var response = await SendToSchedulerAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
+        var response = await SendAsync<ReminderProtocol.ScheduleReminder, ReminderProtocol.ReminderScheduled>(
             command,
             ct,
             errorMessage => new ReminderProtocol.ReminderScheduled(
@@ -262,7 +280,7 @@ public sealed class ReminderClientExtension : IExtension
         CancellationToken ct = default)
     {
         var command = new ReminderProtocol.ReminderAck(envelope.Entity, envelope.Key, envelope.DueTimeUtc);
-        return SendToSchedulerAsync<ReminderProtocol.ReminderAck, ReminderProtocol.ReminderAckResponse>(
+        return SendAsync<ReminderProtocol.ReminderAck, ReminderProtocol.ReminderAckResponse>(
             command,
             ct,
             errorMessage => new ReminderProtocol.ReminderAckResponse(

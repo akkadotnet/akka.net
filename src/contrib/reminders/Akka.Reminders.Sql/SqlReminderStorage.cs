@@ -1,6 +1,7 @@
 #nullable enable
 
 using Akka.Actor;
+using Akka.Configuration;
 using Akka.Reminders.PostgreSql;
 using Akka.Reminders.Sql.Configuration;
 using Akka.Reminders.Sqlite;
@@ -12,8 +13,18 @@ namespace Akka.Reminders.Sql;
 /// <summary>
 /// Compatibility wrapper for SQL storage providers.
 /// </summary>
-public sealed class SqlReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
+public sealed class SqlReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage, IScopedReminderStorage, IDistributedReminderStorage
 {
+    void IDistributedReminderStorage.EnableDistributedWrites()
+    {
+        if (_storage is not IDistributedReminderStorage distributed)
+            throw new ConfigurationException($"WithDistributedWrites is not supported by {_storage.GetType().Name}.");
+        distributed.EnableDistributedWrites();
+    }
+
+    void IScopedReminderStorage.ConfigureScope(string? scope, IReadOnlyCollection<string> shardRegions)
+        => ((IScopedReminderStorage)_storage).ConfigureScope(scope, shardRegions);
+
     private readonly IReminderStorage _storage;
 
     public SqlReminderStorage(SqlReminderStorageSettings settings, ActorSystem system)

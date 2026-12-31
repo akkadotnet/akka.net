@@ -8,12 +8,16 @@ namespace Akka.Reminders.Tests;
 /// Wraps an <see cref="IReminderStorage"/> and allows selectively failing write operations
 /// to test circuit breaker and failure recovery behavior.
 /// </summary>
-internal sealed class FailableReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderKeyLimitStorage
+internal sealed class FailableReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderKeyLimitStorage, IScopedReminderStorage
 {
+    void IScopedReminderStorage.ConfigureScope(string? scope, IReadOnlyCollection<string> shardRegions)
+        => ((IScopedReminderStorage)_inner).ConfigureScope(scope, shardRegions);
+
     private readonly IReminderStorage _inner;
     private readonly TaskCompletionSource _firstCommitMutationFailure = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _commitMutationAttempts;
     private int _fetches;
+    private int _overviewReads;
     private int _occurrenceStatusReads;
     private int _timedOutAckReads;
 
@@ -28,6 +32,8 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
 
     public int Fetches => Volatile.Read(ref _fetches);
 
+    public int OverviewReads => Volatile.Read(ref _overviewReads);
+
     public int OccurrenceStatusReads => Volatile.Read(ref _occurrenceStatusReads);
 
     public int TimedOutAckReads => Volatile.Read(ref _timedOutAckReads);
@@ -37,7 +43,11 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
     /// </summary>
     public Action<ReminderMutationBatch>? OnCommit { get; set; }
 
+    public bool RejectNextCommit { get; set; }
+
     public Func<CancellationToken, Task>? BeforeNextCommitAsync { get; set; }
+
+    public Func<CancellationToken, Task>? BeforeScheduleAsync { get; init; }
 
     public Action<ReminderBatchSize>? OnFetch { get; set; }
 
@@ -131,7 +141,16 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
             ApplyNextScheduleThenReportFailure = ApplyNextScheduleThenThrow = false;
             return ApplyScheduleThenFailAsync(reminder, throws, ct);
         }
-        return _inner.ScheduleReminderAsync(reminder, ct);
+        return BeforeScheduleAsync == null
+            ? _inner.ScheduleReminderAsync(reminder, ct)
+            : GatedScheduleAsync(reminder, BeforeScheduleAsync, ct);
+    }
+
+    private async Task<ReminderProtocol.ReminderScheduled> GatedScheduleAsync(ScheduledReminder reminder,
+        Func<CancellationToken, Task> gate, CancellationToken ct)
+    {
+        await gate(ct);
+        return await _inner.ScheduleReminderAsync(reminder, ct);
     }
 
     private async Task<ReminderProtocol.ReminderScheduled> ApplyScheduleThenFailAsync(
@@ -159,6 +178,11 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
         BeforeNextCommitAsync = null;
         if (beforeCommit is not null)
             await beforeCommit(ct);
+        if (RejectNextCommit)
+        {
+            RejectNextCommit = false;
+            return false;
+        }
         if (FailWrites || FailScheduleWrites || FailMarkCompletedWrites)
         {
             _firstCommitMutationFailure.TrySetResult();
@@ -223,6 +247,7 @@ internal sealed class FailableReminderStorage : IConditionalReminderMutationStor
 
     public Task<ReminderOverview> GetRemindersOverviewAsync(DateTimeOffset now, CancellationToken ct = default)
     {
+        Interlocked.Increment(ref _overviewReads);
         if (FailFetchAndOverview)
             throw new TimeoutException("Simulated overview read timeout");
         if (FailNextOverviewRead)

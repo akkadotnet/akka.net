@@ -1,6 +1,7 @@
 ﻿[assembly: System.Reflection.AssemblyMetadata("IsAotCompatible", "True")]
 [assembly: System.Reflection.AssemblyMetadata("IsTrimmable", "True")]
 [assembly: System.Reflection.AssemblyMetadata("RepositoryUrl", "https://github.com/akkadotnet/akka.net")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Reminders.Sql.Shared")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Akka.Reminders.Tests")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETCoreApp,Version=v10.0", FrameworkDisplayName=".NET 10.0")]
 namespace Akka.Reminders
@@ -96,11 +97,13 @@ namespace Akka.Reminders
     public sealed class ReminderConfigurationBuilder
     {
         public ReminderConfigurationBuilder() { }
+        public Akka.Reminders.ReminderConfigurationBuilder WithDistributedWrites(System.TimeSpan? refreshInterval = default) { }
         public Akka.Reminders.ReminderConfigurationBuilder WithInMemoryStorage() { }
         public Akka.Reminders.ReminderConfigurationBuilder WithReminderMessage<TMessage>()
             where TMessage :  notnull { }
         public Akka.Reminders.ReminderConfigurationBuilder WithResolver(System.Func<Akka.Actor.ActorSystem, Akka.Reminders.Sharding.IShardRegionResolver> factory) { }
         public Akka.Reminders.ReminderConfigurationBuilder WithRole(string role) { }
+        public Akka.Reminders.ReminderConfigurationBuilder WithScheduler(string role, params string[] shardRegions) { }
         public Akka.Reminders.ReminderConfigurationBuilder WithSettings(Akka.Reminders.ReminderSettings settings) { }
         [System.Obsolete("Obsolete since v1.6.0. ReminderSettings is immutable; use WithSettings(Func<Remin" +
             "derSettings, ReminderSettings>) instead.")]
@@ -355,6 +358,7 @@ namespace Akka.Reminders
         public System.DateTimeOffset? OccurrenceDueTimeUtc { get; init; }
         public System.TimeSpan? RepeatInterval { get; init; }
         public Akka.Reminders.ReminderRetryPolicy RetryPolicy { get; init; }
+        public long? Revision { get; init; }
         public System.DateTimeOffset When { get; init; }
         public Akka.Reminders.ReminderProtocol.ScheduleReminder ToScheduleReminder() { }
     }
@@ -413,6 +417,7 @@ namespace Akka.Reminders.Storage
         public System.DateTimeOffset DeliveredAt { get; init; }
         public System.DateTimeOffset DueTimeUtc { get; init; }
         public Akka.Reminders.ReminderEntity Entity { get; init; }
+        public long? ExpectedRevision { get; init; }
         public Akka.Reminders.ReminderKey Key { get; init; }
     }
     public sealed class CompletedReminder : System.IEquatable<Akka.Reminders.Storage.CompletedReminder>
@@ -421,6 +426,7 @@ namespace Akka.Reminders.Storage
         public System.DateTimeOffset CompletedAt { get; init; }
         public System.DateTimeOffset DueTimeUtc { get; init; }
         public Akka.Reminders.ReminderEntity Entity { get; init; }
+        public long? ExpectedRevision { get; init; }
         public Akka.Reminders.ReminderKey Key { get; init; }
         public Akka.Reminders.Storage.ReminderCompletionStatus Status { get; init; }
     }
@@ -436,6 +442,10 @@ namespace Akka.Reminders.Storage
     }
     public interface IConditionalReminderMutationStorage : Akka.Reminders.Storage.IReminderStorage { }
     public interface IConditionalReminderRetryStorage : Akka.Reminders.Storage.IReminderStorage { }
+    public interface IDistributedReminderStorage : Akka.Reminders.Storage.IConditionalReminderRetryStorage, Akka.Reminders.Storage.IReminderStorage
+    {
+        void EnableDistributedWrites();
+    }
     public interface IReminderKeyLimitStorage : Akka.Reminders.Storage.IReminderStorage
     {
         string? ValidateKey(Akka.Reminders.ReminderEntity entity, Akka.Reminders.ReminderKey key);
@@ -461,6 +471,10 @@ namespace Akka.Reminders.Storage
         System.Threading.Tasks.Task<bool> MarkRemindersAsCompletedAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.Storage.CompletedReminder> keys, System.Threading.CancellationToken ct = default);
         System.Threading.Tasks.Task<Akka.Reminders.ReminderProtocol.ReminderScheduled> ScheduleReminderAsync(Akka.Reminders.ScheduledReminder reminder, System.Threading.CancellationToken ct = default);
         System.Threading.Tasks.Task<bool> UpsertReminderOccurrencesAsync(System.Collections.Generic.IEnumerable<Akka.Reminders.ScheduledReminder> reminders, System.Threading.CancellationToken ct = default);
+    }
+    public interface IScopedReminderStorage : Akka.Reminders.Storage.IReminderStorage
+    {
+        void ConfigureScope(string? scope, System.Collections.Generic.IReadOnlyCollection<string> shardRegions);
     }
     public sealed class InMemoryReminderStorage : Akka.Reminders.Storage.IConditionalReminderMutationStorage, Akka.Reminders.Storage.IConditionalReminderRetryStorage, Akka.Reminders.Storage.IReminderRetryPolicyStorage, Akka.Reminders.Storage.IReminderStorage
     {

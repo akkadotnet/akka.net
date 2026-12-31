@@ -2,9 +2,6 @@
 
 using System.Data.Common;
 using Akka.Actor;
-using Akka.Event;
-using Akka.TestKit;
-using Akka.TestKit.Xunit;
 using Akka.Reminders.PostgreSql;
 using Akka.Reminders.PostgreSql.Configuration;
 using Akka.Reminders.SqlServer;
@@ -116,72 +113,22 @@ public sealed class ReminderRetryPolicyUpgradeSpecs
             }
             if (!autoInitialize && !freshSchema)
             {
-                var warnings = new TestProbe(system, new XunitAssertions());
-                system.EventStream.Subscribe(warnings.Ref, typeof(Warning));
                 var legacy = OpenStorage(false);
                 using (var cancelled = new CancellationTokenSource())
                 {
                     cancelled.Cancel();
                     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => legacy.GetRemindersOverviewAsync(old.When, cancelled.Token));
                 }
-                // Concurrent first use must publish one schema decision and one upgrade warning.
-                await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => legacy.GetRemindersOverviewAsync(old.When, ct)));
-                var warning = await warnings.ExpectMsgAsync<Warning>(TimeSpan.FromSeconds(5), cancellationToken: ct);
-                const string procedure = "https://github.com/akkadotnet/akka.net/blob/dev/src/contrib/reminders/docs/migrations/retry-policy/README.md";
-                Assert.Contains(procedure, warning.Message.ToString());
-                Assert.Contains("configured attempt limit", warning.Message.ToString());
-                var unsupported = old with { RetryPolicy = ReminderRetryPolicy.UntilAcknowledged };
-                var rejection = await legacy.ScheduleReminderAsync(unsupported, ct);
-                Assert.Equal(ReminderScheduleResponseCode.Error, rejection.ResponseCode);
-                Assert.Contains(procedure, rejection.Message);
-                var retained = Assert.Single(await legacy.GetRemindersForEntityAsync(entity, ct: ct));
-                Assert.Equal(old.Key, retained.Key);
-                Assert.Equal(ReminderRetryPolicy.UseConfiguredAttemptLimit, retained.RetryPolicy);
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => legacy.GetRemindersOverviewAsync(old.When, ct));
+                Assert.Contains(provider == "sqlserver" ? "RetryPolicy" : "retry_policy", error.Message);
+                Assert.Contains("AutoInitialize", error.Message);
 
-                var now = old.When.AddHours(-1);
-                var bounded = old with { Key = new ReminderKey("bounded"), When = now.AddSeconds(-1), OccurrenceDueTimeUtc = now.AddSeconds(-1) };
-                Assert.Equal(ReminderScheduleResponseCode.Success, (await legacy.ScheduleReminderAsync(bounded, ct)).ResponseCode);
-                var due = Assert.Single((await legacy.GetNextRemindersAsync(now, now, new ReminderBatchSize(10), ct)).Reminders);
-                Assert.Equal(bounded.Key, due.Key);
-                Assert.Equal(ReminderRetryPolicy.UseConfiguredAttemptLimit, due.RetryPolicy);
-                Assert.True(await legacy.MarkRemindersAsAwaitingAckAsync(
-                    [new AwaitingAckReminder(entity, bounded.Key, bounded.DueTimeUtc, now, now.AddMinutes(1))], ct));
-                Assert.Equal(ReminderRetryPolicy.UseConfiguredAttemptLimit,
-                    (await legacy.GetAwaitingAckReminderAsync(entity, bounded.Key, bounded.DueTimeUtc, ct))?.RetryPolicy);
-                Assert.Equal(ReminderRetryPolicy.UseConfiguredAttemptLimit,
-                    Assert.Single(await legacy.GetTimedOutAckRemindersAsync(now.AddMinutes(2), new ReminderBatchSize(10), ct)).RetryPolicy);
-                var retry = bounded with { When = now.AddSeconds(10), AttemptCount = 1 };
-                Assert.True(await legacy.CommitReminderMutationsAsync(new ReminderMutationBatch([retry], [], [])
-                { PendingInserts = [old with { Key = new ReminderKey("conditional") }] }, ct));
-                var retried = Assert.Single(await legacy.GetRemindersForEntityAsync(entity, ct: ct), row => row.Key == bounded.Key);
-                Assert.Equal(1, retried.AttemptCount);
-                Assert.Equal(ReminderRetryPolicy.UseConfiguredAttemptLimit, retried.RetryPolicy);
-                Assert.True(await legacy.MarkRemindersAsAwaitingAckAsync(
-                    [new AwaitingAckReminder(entity, bounded.Key, bounded.DueTimeUtc, now, now.AddMinutes(1))], ct));
-                Assert.True((await legacy.AcknowledgeReminderAsync(entity, bounded.Key, bounded.DueTimeUtc, now, ct)).Success);
-                Assert.Equal(ReminderCompletionStatus.Delivered,
-                    (await legacy.GetReminderOccurrenceStatusAsync(entity, bounded.Key, bounded.DueTimeUtc, ct))?.CompletionStatus);
-
-                Assert.Equal(ReminderCancelResponseCode.Success,
-                    (await legacy.CancelReminderAsync(entity, new ReminderKey("conditional"), ct)).ResponseCode);
-                // More rows than an upsert chunk: rejecting the last row must leave no partial writes.
-                var mixed = Enumerable.Range(0, 130).Select(i => old with { Key = new ReminderKey($"mixed-{i}") }).Append(unsupported).ToArray();
-                Assert.False(await legacy.UpsertReminderOccurrencesAsync(mixed, ct));
-                Assert.False(await legacy.CommitReminderMutationsAsync(new ReminderMutationBatch([unsupported], [], [])
-                { PendingInserts = [mixed[0]] }, ct));
-                Assert.Equal(old.Key, Assert.Single(await legacy.GetRemindersForEntityAsync(entity, take: 1000, ct: ct)).Key);
-                Assert.Equal(ReminderCancelResponseCode.Success, (await legacy.CancelAllRemindersForEntityAsync(entity, ct)).ResponseCode);
-                Assert.True(await legacy.CleanUpCompletedRemindersAsync(now.AddDays(1), ct));
-                await warnings.ExpectNoMsgAsync(TimeSpan.FromMilliseconds(100), ct);
-                system.EventStream.Unsubscribe(warnings.Ref);
                 await using var connection = Connect();
                 await connection.OpenAsync(ct);
                 await using var command = connection.CreateCommand();
                 var script = provider == "sqlserver" ? "sql-server.sql" : provider == "postgres" ? "postgresql.sql" : "sqlite.sql";
                 command.CommandText = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "RetryPolicyMigrations", script), ct);
                 await command.ExecuteNonQueryAsync(ct);
-                // Recreate instances after DDL, as the procedure instructs; old capability is intentionally cached.
-                Assert.Equal(ReminderScheduleResponseCode.Success, (await OpenStorage(false).ScheduleReminderAsync(old, ct)).ResponseCode);
             }
             var upgraded = OpenStorage(autoInitialize);
             var newRow = old with { Key = new ReminderKey("new"), RetryPolicy = ReminderRetryPolicy.UntilAcknowledged };

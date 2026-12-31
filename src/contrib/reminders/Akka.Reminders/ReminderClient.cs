@@ -7,11 +7,12 @@ namespace Akka.Reminders;
 
 /// <summary>
 /// Concrete implementation of <see cref="IReminderClient"/> that communicates with
-/// the reminder scheduler singleton via a ClusterSingletonProxy.
+/// the reminder scheduler and, when configured, the local writer.
 /// </summary>
 internal sealed class ReminderClient : IReminderRetryPolicyClient
 {
     private readonly IActorRef _schedulerProxy;
+    private readonly IActorRef _writeTarget;
     private readonly TimeSpan _defaultTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
@@ -22,9 +23,10 @@ internal sealed class ReminderClient : IReminderRetryPolicyClient
     /// </summary>
     private readonly TimeSpan _ackTimeout = TimeSpan.FromSeconds(15);
 
-    public ReminderClient(IActorRef schedulerProxy, ReminderEntity entity)
+    public ReminderClient(IActorRef schedulerProxy, ReminderEntity entity, IActorRef? writer = null)
     {
         _schedulerProxy = schedulerProxy;
+        _writeTarget = writer ?? schedulerProxy;
         Entity = entity;
     }
 
@@ -61,7 +63,7 @@ internal sealed class ReminderClient : IReminderRetryPolicyClient
         ReminderProtocol.ReminderScheduled response;
         try
         {
-            response = await _schedulerProxy.Ask<ReminderProtocol.ReminderScheduled>(
+            response = await _writeTarget.Ask<ReminderProtocol.ReminderScheduled>(
                 command,
                 _defaultTimeout,
                 ct);
@@ -106,7 +108,7 @@ internal sealed class ReminderClient : IReminderRetryPolicyClient
         ReminderProtocol.ReminderScheduled response;
         try
         {
-            response = await _schedulerProxy.Ask<ReminderProtocol.ReminderScheduled>(
+            response = await _writeTarget.Ask<ReminderProtocol.ReminderScheduled>(
                 command,
                 _defaultTimeout,
                 ct);
@@ -138,7 +140,7 @@ internal sealed class ReminderClient : IReminderRetryPolicyClient
 
         try
         {
-            var response = await _schedulerProxy.Ask<ReminderProtocol.RemindersCancelled>(
+            var response = await _writeTarget.Ask<ReminderProtocol.RemindersCancelled>(
                 command,
                 _defaultTimeout,
                 ct);
@@ -171,7 +173,7 @@ internal sealed class ReminderClient : IReminderRetryPolicyClient
 
         try
         {
-            var response = await _schedulerProxy.Ask<ReminderProtocol.RemindersCancelled>(
+            var response = await _writeTarget.Ask<ReminderProtocol.RemindersCancelled>(
                 command,
                 _defaultTimeout,
                 ct);

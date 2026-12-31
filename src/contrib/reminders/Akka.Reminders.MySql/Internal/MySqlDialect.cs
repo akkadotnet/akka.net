@@ -13,10 +13,15 @@ internal sealed class MySqlDialect
     private readonly string _rowAlias;
     private readonly BatchSql _upserts;
     private readonly BatchSql _inserts;
-    private readonly BatchSql _retries;
+    private readonly BatchSql _legacyRetries;
+    private readonly BatchSql _migratedRetries;
+    private readonly BatchSql _pendingRetries;
+    private readonly BatchSql _awaitingAckRetries;
     private readonly BatchSql _completions;
     private readonly BatchSql _activeCompletions;
+    private readonly BatchSql _versionedCompletions;
     private readonly BatchSql _awaitingAck;
+    private readonly BatchSql _versionedAwaitingAck;
     private readonly BatchSql _acknowledgements;
 
     internal MySqlDialect(string tableName)
@@ -26,10 +31,15 @@ internal sealed class MySqlDialect
         _rowAlias = tableName.Equals("incoming", StringComparison.OrdinalIgnoreCase) ? "incoming_row" : "incoming";
         _upserts = new BatchSql((sql, count) => BuildBatchUpsertRemindersSql(sql, count, insertIfAbsent: false));
         _inserts = new BatchSql((sql, count) => BuildBatchUpsertRemindersSql(sql, count, insertIfAbsent: true));
-        _retries = new BatchSql(BuildBatchConditionalRetriesSql);
+        _legacyRetries = CreateRetryBatch(RetryGuard.Legacy);
+        _migratedRetries = CreateRetryBatch(RetryGuard.Migrated);
+        _pendingRetries = CreateRetryBatch(RetryGuard.Pending);
+        _awaitingAckRetries = CreateRetryBatch(RetryGuard.AwaitingAck);
         _completions = new BatchSql((sql, count) => BuildBatchMarkCompletedSql(sql, count, activeOnly: false));
+        _versionedCompletions = new BatchSql((sql, count) => BuildBatchMarkCompletedSql(sql, count, activeOnly: false, checkRevision: true));
         _activeCompletions = new BatchSql((sql, count) => BuildBatchMarkCompletedSql(sql, count, activeOnly: true));
-        _awaitingAck = new BatchSql(BuildBatchMarkAsAwaitingAckSql);
+        _awaitingAck = new BatchSql((sql, count) => BuildBatchMarkAsAwaitingAckSql(sql, count, false));
+        _versionedAwaitingAck = new BatchSql((sql, count) => BuildBatchMarkAsAwaitingAckSql(sql, count, true));
         _acknowledgements = new BatchSql(BuildBatchAcknowledgeRemindersSql);
     }
 
@@ -50,6 +60,8 @@ internal sealed class MySqlDialect
                 payload LONGBLOB NOT NULL,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
                 retry_policy INTEGER NOT NULL DEFAULT 0,
+                scope VARCHAR(255) NOT NULL DEFAULT 'default',
+                revision BIGINT NOT NULL DEFAULT 0,
                 last_failure_reason TEXT NULL,
                 max_delivery_window_ticks BIGINT NULL,
                 delivery_deadline_utc BIGINT NULL,
@@ -60,6 +72,7 @@ internal sealed class MySqlDialect
                 ack_deadline_utc BIGINT NULL,
                 id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 UNIQUE KEY occurrence (shard_region_name, entity_id, reminder_key, due_time_utc),
+                INDEX ix_scope_due (scope, is_completed, completion_status, when_utc),
                 INDEX ix_due (is_completed, completion_status, when_utc),
                 INDEX ix_cleanup (is_completed, completed_at_utc),
                 INDEX ix_awaiting_ack (is_completed, completion_status, ack_deadline_utc)
@@ -79,7 +92,7 @@ internal sealed class MySqlDialect
                 (shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
                  serializer_id, manifest, payload, attempt_count, retry_policy, last_failure_reason,
                  max_delivery_window_ticks, delivery_deadline_utc,
-                 is_completed, completed_at_utc, completion_status, delivered_at_utc, ack_deadline_utc)
+                 is_completed, completed_at_utc, completion_status, delivered_at_utc, ack_deadline_utc, scope, revision)
             VALUES
             """);
         for (var i = 0; i < count; i++)
@@ -91,7 +104,7 @@ internal sealed class MySqlDialect
                 (@{Occurrence.Region[i]}, @{Occurrence.EntityId[i]}, @{Occurrence.Key[i]}, @{Upsert.WhenUtc[i]},
                  @{Occurrence.Due[i]}, @{Upsert.RepeatIntervalTicks[i]}, @{Upsert.SerializerId[i]}, @{Upsert.Manifest[i]},
                  @{Upsert.Payload[i]}, @{Upsert.AttemptCount[i]}, @{Upsert.RetryPolicy[i]}, @{Upsert.LastFailureReason[i]},
-                 @{Upsert.MaxDeliveryWindowTicks[i]}, @{Upsert.DeliveryDeadlineUtc[i]}, FALSE, NULL, 'Pending', NULL, NULL)
+                 @{Upsert.MaxDeliveryWindowTicks[i]}, @{Upsert.DeliveryDeadlineUtc[i]}, FALSE, NULL, 'Pending', NULL, NULL, @Scope, 1)
                 """);
         }
 
@@ -101,6 +114,7 @@ internal sealed class MySqlDialect
 
         return sql.Append($"""
             AS {_rowAlias} ON DUPLICATE KEY UPDATE
+                revision = {Table}.revision + 1,
                 when_utc = {_rowAlias}.when_utc,
                 repeat_interval_ticks = {_rowAlias}.repeat_interval_ticks,
                 serializer_id = {_rowAlias}.serializer_id,
@@ -119,17 +133,21 @@ internal sealed class MySqlDialect
             """).ToString();
     }
 
-    public string GetSelectDueRemindersSql(int maxCount)
+    // MySQL can prefer ix_due for ordered reads and walk another scheduler's entire backlog.
+    // Use a fixed alias so a configured table name never appears inside an optimizer hint.
+    private const string DueIndexHint = "/*+ INDEX(r ix_scope_due) */ ";
+
+    public string GetSelectDueRemindersSql(int maxCount, SqlSchedulerScope scope)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
         return $"""
-            SELECT shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
+            SELECT {DueIndexHint}shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
                    serializer_id, manifest, payload, attempt_count, retry_policy, last_failure_reason,
-                   max_delivery_window_ticks, delivery_deadline_utc
-            FROM {Table}
-            WHERE is_completed = FALSE
+                   max_delivery_window_ticks, delivery_deadline_utc, revision
+            FROM {Table} AS r
+            WHERE {scope.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND when_utc <= @UntilDeadline
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL)
@@ -138,16 +156,28 @@ internal sealed class MySqlDialect
             """;
     }
 
-    public string GetBatchConditionalRetriesSql(int count)
-        => _retries.Get(count);
+    public string GetBatchConditionalRetriesSql(int count, RetryGuard guard = RetryGuard.Legacy)
+        => guard switch
+        {
+            RetryGuard.Legacy => _legacyRetries.Get(count),
+            RetryGuard.Migrated => _migratedRetries.Get(count),
+            RetryGuard.Pending => _pendingRetries.Get(count),
+            RetryGuard.AwaitingAck => _awaitingAckRetries.Get(count),
+            _ => throw new ArgumentOutOfRangeException(nameof(guard), guard, null)
+        };
 
-    private string BuildBatchConditionalRetriesSql(StringBuilder sql, int count)
+    private BatchSql CreateRetryBatch(RetryGuard guard) => new((sql, count) =>
     {
-        JoinOccurrences(sql, count, (Retry.ExpectedWhen, "expectedWhen"), (Retry.ExpectedAttempt, "expectedAttempt"),
-            (Retry.ExpectedAck, "expectedAck"), (Retry.When, "when"), (Retry.Attempt, "attempt"),
-            (Retry.Reason, "reason"), (Retry.Status, "status"), (Retry.Completed, "completed"));
-        return sql.Append("""
-            SET when_utc = v.`when`,
+        if (BatchSql.UsesRevision(guard))
+            JoinOccurrences(sql, count, true, (Retry.When, "when"), (Retry.Attempt, "attempt"),
+                (Retry.Reason, "reason"), (Retry.Status, "status"), (Retry.Completed, "completed"));
+        else
+            JoinOccurrences(sql, count, false, (Retry.ExpectedWhen, "expected_when"), (Retry.ExpectedAttempt, "expected_attempt"),
+                (Retry.ExpectedAck, "expected_ack"), (Retry.When, "when"), (Retry.Attempt, "attempt"),
+                (Retry.Reason, "reason"), (Retry.Status, "status"), (Retry.Completed, "completed"));
+        return sql.Append($"""
+            SET revision = t.revision + 1,
+                when_utc = v.`when`,
                 attempt_count = v.attempt,
                 last_failure_reason = v.reason,
                 completion_status = v.status,
@@ -156,29 +186,28 @@ internal sealed class MySqlDialect
                 delivered_at_utc = NULL,
                 ack_deadline_utc = NULL
             WHERE t.is_completed = FALSE
-              AND ((t.completion_status = 'AwaitingAck' AND t.ack_deadline_utc = v.expectedAck)
-                   OR (t.completion_status = 'Pending' AND v.expectedAck IS NULL
-                       AND t.when_utc = v.expectedWhen AND t.attempt_count = v.expectedAttempt));
+              AND {BatchSql.RetryPredicate(guard)};
             """).ToString();
-    }
+    });
 
-    public string GetBatchMarkCompletedSql(int count, bool activeOnly = false)
-        => (activeOnly ? _activeCompletions : _completions).Get(count);
+    public string GetBatchMarkCompletedSql(int count, bool activeOnly = false, bool checkRevision = false)
+        => (activeOnly ? _activeCompletions : checkRevision ? _versionedCompletions : _completions).Get(count);
 
-    private string BuildBatchMarkCompletedSql(StringBuilder sql, int count, bool activeOnly)
+    private string BuildBatchMarkCompletedSql(StringBuilder sql, int count, bool activeOnly, bool checkRevision = false)
     {
-        JoinOccurrences(sql, count);
+        JoinOccurrences(sql, count, checkRevision);
         return sql.Append($"""
             SET is_completed = TRUE,
                 completed_at_utc = @CompletedAtUtc,
                 completion_status = @CompletionStatus,
                 delivered_at_utc = NULL,
                 ack_deadline_utc = NULL
-            WHERE {(activeOnly ? "t.completion_status IN ('Pending', 'AwaitingAck')" : "TRUE")};
+            WHERE {(activeOnly ? "t.completion_status IN ('Pending', 'AwaitingAck')" : "TRUE")}
+              {(checkRevision ? "AND t.revision = v.expected_revision AND t.is_completed = FALSE AND t.completion_status = 'Pending'" : "")};
             """).ToString();
     }
 
-    public string GetExpireRemindersSql()
+    public string GetExpireRemindersSql(SqlSchedulerScope scope)
     {
         return $"""
             UPDATE {Table}
@@ -187,39 +216,39 @@ internal sealed class MySqlDialect
                 completion_status = 'Expired',
                 delivered_at_utc = NULL,
                 ack_deadline_utc = NULL
-            WHERE is_completed = FALSE
+            WHERE {scope.Predicate}is_completed = FALSE
               AND delivery_deadline_utc IS NOT NULL
               AND delivery_deadline_utc <= @Now
               AND (completion_status <> 'Pending' OR repeat_interval_ticks IS NULL);
             """;
     }
 
-    public string GetCleanupSql()
+    public string GetCleanupSql(SqlSchedulerScope scope)
     {
         return $"""
             DELETE FROM {Table}
-            WHERE is_completed = TRUE
+            WHERE {scope.Predicate}is_completed = TRUE
               AND completed_at_utc < @OlderThan;
             """;
     }
 
-    public string GetOverviewAggregateSql()
+    public string GetOverviewAggregateSql(SqlSchedulerScope scope)
     {
         return $"""
-            SELECT COUNT(*) AS total_count, MIN(when_utc) AS next_when_utc
-            FROM {Table}
-            WHERE is_completed = FALSE
+            SELECT {DueIndexHint}COUNT(*) AS total_count, MIN(when_utc) AS next_when_utc
+            FROM {Table} AS r
+            WHERE {scope.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL);
             """;
     }
 
-    public string GetNextReminderTimeSql()
+    public string GetNextReminderTimeSql(SqlSchedulerScope scope)
     {
         return $"""
-            SELECT when_utc
-            FROM {Table}
-            WHERE is_completed = FALSE
+            SELECT {DueIndexHint}when_utc
+            FROM {Table} AS r
+            WHERE {scope.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL)
             ORDER BY when_utc ASC
@@ -276,21 +305,22 @@ internal sealed class MySqlDialect
             """;
     }
 
-    public string GetBatchMarkAsAwaitingAckSql(int count)
-        => _awaitingAck.Get(count);
+    public string GetBatchMarkAsAwaitingAckSql(int count, bool checkRevision = false)
+        => (checkRevision ? _versionedAwaitingAck : _awaitingAck).Get(count);
 
-    private string BuildBatchMarkAsAwaitingAckSql(StringBuilder sql, int count)
+    private string BuildBatchMarkAsAwaitingAckSql(StringBuilder sql, int count, bool checkRevision)
     {
-        JoinOccurrences(sql, count, (Occurrence.Delivered, "del"), (Occurrence.AckDeadline, "ack"));
-        return sql.Append("""
+        JoinOccurrences(sql, count, checkRevision, (Occurrence.Delivered, "del"), (Occurrence.AckDeadline, "ack"));
+        return sql.Append($"""
             SET completion_status = 'AwaitingAck',
                 delivered_at_utc = v.del,
                 ack_deadline_utc = v.ack
-            WHERE t.is_completed = FALSE AND t.completion_status = 'Pending';
+            WHERE t.is_completed = FALSE AND t.completion_status = 'Pending'
+              {(checkRevision ? "AND t.revision = v.expected_revision" : "")};
             """).ToString();
     }
 
-    public string GetTimedOutAckRemindersSql(int maxCount)
+    public string GetTimedOutAckRemindersSql(int maxCount, SqlSchedulerScope scope)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
@@ -298,9 +328,9 @@ internal sealed class MySqlDialect
         return $"""
             SELECT shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
                    serializer_id, manifest, payload, attempt_count, retry_policy, last_failure_reason,
-                   max_delivery_window_ticks, delivery_deadline_utc, ack_deadline_utc
+                   max_delivery_window_ticks, delivery_deadline_utc, ack_deadline_utc, revision
             FROM {Table}
-            WHERE completion_status = 'AwaitingAck'
+            WHERE {scope.Predicate}completion_status = 'AwaitingAck'
               AND is_completed = FALSE
               AND ack_deadline_utc <= @Now
             ORDER BY ack_deadline_utc ASC
@@ -332,7 +362,7 @@ internal sealed class MySqlDialect
 
     private string BuildBatchAcknowledgeRemindersSql(StringBuilder sql, int count)
     {
-        JoinOccurrences(sql, count, (Occurrence.Acked, "acked"));
+        JoinOccurrences(sql, count, false, (Occurrence.Acked, "acked"));
         return sql.Append("""
             SET is_completed = TRUE,
                 completed_at_utc = v.acked,
@@ -347,7 +377,8 @@ internal sealed class MySqlDialect
 
     // Match each occurrence using the same binary, non-padding collation as the unique occurrence key,
     // even if the server default is case-insensitive.
-    private void JoinOccurrences(StringBuilder sql, int count, params ReadOnlySpan<(BatchParameter Parameter, string Alias)> fields)
+    private void JoinOccurrences(StringBuilder sql, int count, bool checkRevision,
+        params ReadOnlySpan<(BatchParameter Parameter, string Alias)> fields)
     {
         sql.EnsureCapacity(800 + count * (260 + fields.Length * 32));
         sql.AppendLine($"UPDATE {Table} t").Append("JOIN (");
@@ -362,6 +393,8 @@ internal sealed class MySqlDialect
                        CONVERT(@{Occurrence.Key[i]} USING utf8mb4) COLLATE utf8mb4_0900_bin AS rk,
                        @{Occurrence.Due[i]} AS due
                 """);
+            if (checkRevision)
+                sql.Append($", @{Occurrence.Revision[i]} AS expected_revision");
             foreach (var field in fields)
                 sql.Append($", @{field.Parameter[i]} AS `{field.Alias}`");
         }

@@ -11,7 +11,7 @@ internal delegate Task<bool> WritePending(DbConnection connection, DbTransaction
     IReadOnlyList<ScheduledReminder> reminders, CancellationToken cancellationToken, bool insertIfAbsent);
 
 internal delegate Task<bool> WriteCompletions(DbConnection connection, DbTransaction transaction,
-    ILookup<(ReminderCompletionStatus Status, DateTimeOffset CompletedAt), CompletedReminder> groups,
+    ILookup<(ReminderCompletionStatus Status, DateTimeOffset CompletedAt, bool Versioned), CompletedReminder> groups,
     CancellationToken cancellationToken, bool activeOnly);
 
 // Bind provider operations once. Each operation can issue multiple statements but must use
@@ -19,7 +19,7 @@ internal delegate Task<bool> WriteCompletions(DbConnection connection, DbTransac
 internal sealed class MutationWriter(
     ILoggingAdapter log,
     WritePending writePending,
-    Func<DbConnection, DbTransaction, IReadOnlyList<ConditionalReminderRetry>, CancellationToken, Task> retry,
+    Func<DbConnection, DbTransaction, IReadOnlyList<ConditionalReminderRetry>, CancellationToken, Task<bool>> retry,
     WriteCompletions complete,
     Func<DbConnection, DbTransaction, IReadOnlyList<AwaitingAckReminder>, CancellationToken, Task<bool>> awaitAck,
     Func<CompletedReminder, CompletedReminder>? normalizeCompletion = null)
@@ -37,7 +37,8 @@ internal sealed class MutationWriter(
             await transaction.CommitAsync(cancellationToken);
             return true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        // For versioned pending writes, false means a stale batch. Let storage errors reach the circuit breaker.
+        catch (Exception ex) when (ex is not OperationCanceledException && !batch.ChecksPendingRevision)
         {
             cancellationToken.ThrowIfCancellationRequested();
             log.Error(ex, "Failed to commit reminder mutations using [{0}]", connection.GetType().Name);
@@ -57,9 +58,9 @@ internal sealed class MutationWriter(
                 batch.PendingUpserts, cancellationToken, insertIfAbsent: false))
             return false;
 
-        // A retry that lost the race to cancellation or acknowledgement is a successful no-op.
-        if (batch.ConditionalRetries.Count > 0)
-            await retry(connection, transaction, batch.ConditionalRetries, cancellationToken);
+        if (batch.ConditionalRetries.Count > 0 && !await retry(connection, transaction,
+                batch.ConditionalRetries, cancellationToken))
+            return false;
 
         if (batch.CompletedReminders.Count > 0 && !await complete(connection, transaction,
                 GroupCompletions(Normalize(batch.CompletedReminders)), cancellationToken, activeOnly: false))
