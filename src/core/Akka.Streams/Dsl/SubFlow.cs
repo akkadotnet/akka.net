@@ -16,6 +16,10 @@ namespace Akka.Streams.Dsl
     /// SubFlows cannot contribute to the super-flowâ€™s materialized value since they
     /// are materialized later, during the runtime of the flow graph processing.
     /// </summary>
+    /// <remarks>
+    /// Use <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> or <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to merge the
+    /// subflows back into the stream they came from, or <see cref="To{TMat2}"/> to connect each of them to a sink.
+    /// </remarks>
     /// <typeparam name="TOut">The element type emitted by each subflow.</typeparam>
     /// <typeparam name="TMat">The materialized value type preserved from the enclosing stream.</typeparam>
     /// <typeparam name="TClosed">The type returned when the subflow is connected to a sink.</typeparam>
@@ -109,6 +113,7 @@ namespace Akka.Streams.Dsl
         /// limit is reached.
         /// </summary>
         /// <param name="parallelism">The maximum number of subflows materialized and run concurrently.</param>
+        /// <remarks>Use <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> or <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> with a parallelism limit to keep adding operators without a cast.</remarks>
         public abstract IFlow<TOut, TMat> MergeSubstreamsWithParallelism(int parallelism);
 
         /// <summary>
@@ -118,6 +123,7 @@ namespace Akka.Streams.Dsl
         /// substream until the first has finished and the <see cref="Akka.Streams.Implementation.Fusing.GroupBy{TIn,TKey}"/>
         /// stage will get back-pressure from the second stream.
         /// </summary>
+        /// <remarks>Use <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> or <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> with a parallelism of 1 to keep adding operators without a cast.</remarks>
         public virtual IFlow<TOut, TMat> ConcatSubstream() => MergeSubstreamsWithParallelism(1);
     }
 }

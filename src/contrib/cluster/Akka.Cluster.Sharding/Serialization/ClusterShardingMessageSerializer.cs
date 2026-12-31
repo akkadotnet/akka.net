@@ -111,7 +111,7 @@ namespace Akka.Cluster.Sharding.Serialization
                 { ShardHomeAllocatedManifest, ShardHomeAllocatedFromBinary},
                 { ShardHomeDeallocatedManifest, bytes => new ShardCoordinator.ShardHomeDeallocated(ShardIdMessageFromBinary(bytes)) },
 
-                { RegisterManifest, bytes => new ShardCoordinator.Register(ActorRefMessageFromBinary(bytes)) },
+                { RegisterManifest, RegisterFromBinary },
                 { RegisterProxyManifest, bytes => new ShardCoordinator.RegisterProxy(ActorRefMessageFromBinary(bytes)) },
                 { RegisterAckManifest, bytes => new ShardCoordinator.RegisterAck(ActorRefMessageFromBinary(bytes)) },
                 { GetShardHomeManifest, bytes => new ShardCoordinator.GetShardHome(ShardIdMessageFromBinary(bytes)) },
@@ -183,7 +183,7 @@ namespace Akka.Cluster.Sharding.Serialization
                 case ShardCoordinator.ShardHomeAllocated o: return ShardHomeAllocatedToProto(o).ToByteArray();
                 case ShardCoordinator.ShardHomeDeallocated o: return ShardIdMessageToProto(o.Shard).ToByteArray();
 
-                case ShardCoordinator.Register o: return ActorRefMessageToProto(o.ShardRegion).ToByteArray();
+                case ShardCoordinator.Register o: return RegisterToProto(o).ToByteArray();
                 case ShardCoordinator.RegisterProxy o: return ActorRefMessageToProto(o.ShardRegionProxy).ToByteArray();
                 case ShardCoordinator.RegisterAck o: return ActorRefMessageToProto(o.Coordinator).ToByteArray();
                 case ShardCoordinator.GetShardHome o: return ShardIdMessageToProto(o.Shard).ToByteArray();
@@ -521,6 +521,27 @@ namespace Akka.Cluster.Sharding.Serialization
         {
             var msg = Proto.Msg.ShardHome.Parser.ParseFrom(bytes);
             return new ShardCoordinator.ShardHome(msg.Shard, ResolveActorRef(msg.Region));
+        }
+
+        //
+        // ShardCoordinator.Register
+        //
+        private static Proto.Msg.Register RegisterToProto(ShardCoordinator.Register register)
+        {
+            var message = new Proto.Msg.Register
+            {
+                Region = Akka.Serialization.Serialization.SerializedActorPath(register.ShardRegion)
+            };
+            if (register.Shards is not null)
+                message.Shards.AddRange(register.Shards);
+            return message;
+        }
+
+        private ShardCoordinator.Register RegisterFromBinary(byte[] bytes)
+        {
+            // older versions send an ActorRefData, which has the same region field and no shards
+            var message = Proto.Msg.Register.Parser.ParseFrom(bytes);
+            return new ShardCoordinator.Register(ResolveActorRef(message.Region), message.Shards.ToImmutableHashSet());
         }
 
         //

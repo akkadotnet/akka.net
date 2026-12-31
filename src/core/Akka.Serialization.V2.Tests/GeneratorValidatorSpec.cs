@@ -259,19 +259,35 @@ public sealed class GeneratorValidatorSpec
             ImmutableArray.Create(new AkkaSerializerGenerator.TypeKey("System.Int32", ImmutableArray<AkkaSerializerGenerator.TypeKey>.Empty, "int")),
             "global::ValidatorSample.Wrapper<int>");
 
-        var wrapperInt = new AkkaSerializerGenerator.MessageInfo(
-            simpleName: "Wrapper",
-            key: wrapperIntKey,
-            manifest: "wrapper-int-v1",
-            fields: ImmutableArray.Create(
-                new AkkaSerializerGenerator.FieldInfo(1, "Id", "string", new AkkaSerializerGenerator.TypeMapping(AkkaSerializerGenerator.FieldKind.String), isNullable: false),
-                new AkkaSerializerGenerator.FieldInfo(2, "Payload", "int", new AkkaSerializerGenerator.TypeMapping(AkkaSerializerGenerator.FieldKind.Int32), isNullable: false)),
-            protocols: ImmutableArray<string>.Empty, // does not implement IProtocol
-            allowEmpty: false,
-            invalidFields: ImmutableArray<AkkaSerializerGenerator.InvalidFieldInfo>.Empty,
-            constructionPlan: AkkaSerializerGenerator.ConstructionPlan.Empty,
-            isGenericDefinition: false,
-            definitionFullName: "global::ValidatorSample.Wrapper<T>");
+        var wrapperInt = new AkkaSerializerGenerator.MessageInfo
+        {
+            SimpleName = "Wrapper",
+            Key = wrapperIntKey,
+            Manifest = "wrapper-int-v1",
+            Fields = ImmutableArray.Create(
+                new AkkaSerializerGenerator.FieldInfo
+                {
+                    Index = 1,
+                    Name = "Id",
+                    TypeFullName = "string",
+                    Mapping = new AkkaSerializerGenerator.TypeMapping(AkkaSerializerGenerator.FieldKind.String),
+                    IsNullable = false
+                },
+                new AkkaSerializerGenerator.FieldInfo
+                {
+                    Index = 2,
+                    Name = "Payload",
+                    TypeFullName = "int",
+                    Mapping = new AkkaSerializerGenerator.TypeMapping(AkkaSerializerGenerator.FieldKind.Int32),
+                    IsNullable = false
+                }),
+            Protocols = ImmutableArray<string>.Empty, // does not implement IProtocol
+            AllowEmpty = false,
+            InvalidFields = ImmutableArray<AkkaSerializerGenerator.InvalidFieldInfo>.Empty,
+            ConstructionPlan = AkkaSerializerGenerator.ConstructionPlan.Empty,
+            IsGenericDefinition = false,
+            DefinitionFullName = "global::ValidatorSample.Wrapper<T>"
+        };
 
         var registration = new AkkaSerializerGenerator.ClosedGenericRegistrationInfo(wrapperInt.Key, manifest: "wrapper-int-v1", allowEmpty: false);
         var serializer = BuildSerializerInfo(
@@ -370,21 +386,24 @@ public sealed class GeneratorValidatorSpec
         bool isGeneric = false,
         bool derivesFromAkkaSerializerBase = true)
     {
-        return new AkkaSerializerGenerator.SerializerInfo(
-            ns: "ValidatorSample",
-            className: "TestSerializer",
-            key: new AkkaSerializerGenerator.TypeKey("ValidatorSample.TestSerializer", ImmutableArray<AkkaSerializerGenerator.TypeKey>.Empty, "global::ValidatorSample.TestSerializer"),
-            fullyQualifiedName: "global::ValidatorSample.TestSerializer",
-            name: "test-serializer",
-            serializerId: 1,
-            protocolTypeKey: protocolTypeKey,
-            protocolTypeIsInterface: protocolTypeIsInterface,
-            declaredAccessibility: Accessibility.Public,
-            formatters: formatters.IsDefault ? ImmutableArray<AkkaSerializerGenerator.FormatterInfo>.Empty : formatters,
-            closedGenericRegistrations: closedGenericRegistrations.IsDefault ? ImmutableArray<AkkaSerializerGenerator.ClosedGenericRegistrationInfo>.Empty : closedGenericRegistrations,
-            closedGenericSchemas: closedGenericSchemas.IsDefault ? ImmutableArray<AkkaSerializerGenerator.MessageInfo>.Empty : closedGenericSchemas,
-            isPartial: isPartial,
-            isGeneric: isGeneric,
-            derivesFromAkkaSerializerBase: derivesFromAkkaSerializerBase);
+        return new AkkaSerializerGenerator.SerializerInfo
+        {
+            Namespace = "ValidatorSample",
+            ClassName = "TestSerializer",
+            Key = new AkkaSerializerGenerator.TypeKey("ValidatorSample.TestSerializer", ImmutableArray<AkkaSerializerGenerator.TypeKey>.Empty, "global::ValidatorSample.TestSerializer"),
+            FullyQualifiedName = "global::ValidatorSample.TestSerializer",
+            Name = "test-serializer",
+            SerializerId = 1,
+            ProtocolTypeKey = protocolTypeKey,
+            ProtocolTypeIsInterface = protocolTypeIsInterface,
+            DeclaredAccessibility = Accessibility.Public,
+            Formatters = formatters.IsDefault ? ImmutableArray<AkkaSerializerGenerator.FormatterInfo>.Empty : formatters,
+            ClosedGenericRegistrations = closedGenericRegistrations.IsDefault ? ImmutableArray<AkkaSerializerGenerator.ClosedGenericRegistrationInfo>.Empty : closedGenericRegistrations,
+            ClosedGenericSchemas = closedGenericSchemas.IsDefault ? ImmutableArray<AkkaSerializerGenerator.MessageInfo>.Empty : closedGenericSchemas,
+            IsPartial = isPartial,
+            IsGeneric = isGeneric,
+            IsNested = false,
+            DerivesFromAkkaSerializerBase = derivesFromAkkaSerializerBase
+        };
     }
 }
