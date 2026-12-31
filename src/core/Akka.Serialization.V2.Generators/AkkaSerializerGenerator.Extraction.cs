@@ -144,7 +144,8 @@ public sealed partial class AkkaSerializerGenerator
             explicitManifestsByTarget: explicitManifestsByTarget,
             canGenerateUtf8Deserialize: CanGenerateUtf8Deserialize(symbol, compilation),
             detailsDeclaration: GetSerializerDetailsDeclaration(symbol, knownTypes, serializerKey, locationEntries),
-            ordinalStringCollectionWriters: ExtractOrdinalStringCollectionWriters(symbol, compilation));
+            ordinalStringCollectionWriters: ExtractOrdinalStringCollectionWriters(symbol, compilation),
+            isNested: symbol.ContainingType != null);
     }
 
     private static ImmutableArray<TypeKey> ExtractOrdinalStringCollectionWriters(INamedTypeSymbol serializer, Compilation compilation)

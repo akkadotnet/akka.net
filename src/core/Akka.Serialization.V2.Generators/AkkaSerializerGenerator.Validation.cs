@@ -242,6 +242,13 @@ public sealed partial class AkkaSerializerGenerator
             isValid = false;
         }
 
+        if (serializer.IsNested)
+        {
+            diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InvalidSerializerShape, at, serializer.ClassName,
+                "is nested inside another type: the generator only supports serializers declared at namespace level, so move the class out of its containing type"));
+            isValid = false;
+        }
+
         if (serializer.DetailsDeclaration == SerializerDetailsDeclaration.Invalid)
         {
             diagnostics.Add(new DiagnosticSpec(DiagnosticKey.InvalidSerializerShape,

@@ -247,7 +247,8 @@ public sealed partial class AkkaSerializerGenerator
             ImmutableArray<ExplicitTargetManifest> explicitManifestsByTarget = default,
             bool canGenerateUtf8Deserialize = false,
             SerializerDetailsDeclaration detailsDeclaration = SerializerDetailsDeclaration.Absent,
-            ImmutableArray<TypeKey> ordinalStringCollectionWriters = default)
+            ImmutableArray<TypeKey> ordinalStringCollectionWriters = default,
+            bool isNested = false)
         {
             Namespace = ns;
             ClassName = className;
@@ -263,6 +264,7 @@ public sealed partial class AkkaSerializerGenerator
             ClosedGenericSchemas = closedGenericSchemas;
             IsPartial = isPartial;
             IsGeneric = isGeneric;
+            IsNested = isNested;
             DerivesFromAkkaSerializerBase = derivesFromAkkaSerializerBase;
             CompilationAssemblyName = compilationAssemblyName;
             CanGenerateUtf8Deserialize = canGenerateUtf8Deserialize;
@@ -331,6 +333,9 @@ public sealed partial class AkkaSerializerGenerator
 
         /// <summary>Whether the serializer class itself is a generic type definition. See AKKASG032.</summary>
         public bool IsGeneric { get; }
+
+        /// <summary>Whether the serializer class is declared inside another type. See AKKASG032.</summary>
+        public bool IsNested { get; }
 
         /// <summary>Whether the class derives (directly or transitively) from <c>Akka.Serialization.V2.AkkaSerializer</c>. See AKKASG032.</summary>
         public bool DerivesFromAkkaSerializerBase { get; }
