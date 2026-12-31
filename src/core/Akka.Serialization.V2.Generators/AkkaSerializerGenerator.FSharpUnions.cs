@@ -38,14 +38,14 @@ public sealed partial class AkkaSerializerGenerator
 
     private static bool IsFSharpMapping(AttributeData attribute)
         => attribute.AttributeClass is { Name: "CompilationMappingAttribute" } type
-            && type.ContainingAssembly.Name == "FSharp.Core"
+            && type.ContainingAssembly?.Name == "FSharp.Core"
             && type.ContainingNamespace.ToDisplayString() == "Microsoft.FSharp.Core"
             && attribute.ConstructorArguments.Length > 0;
 
     private static TypeMapping? TryMapBuiltInType(INamedTypeSymbol type, KnownTypes knownTypes)
     {
         var definition = type.OriginalDefinition;
-        if (definition.ContainingAssembly.Name == "FSharp.Core"
+        if (definition.ContainingAssembly?.Name == "FSharp.Core"
             && definition.ContainingNamespace.ToDisplayString() == "Microsoft.FSharp.Core")
         {
             switch (definition.MetadataName)
