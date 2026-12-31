@@ -782,10 +782,15 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
         diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "Generator should still report AKKASG003 for a genuinely unsupported exotic collection type")]
-    public void Generator_should_report_AKKASG003_for_unsupported_exotic_type()
+    // HashSet<T> is deliberately outside the supported set. System.Missing does not exist, and because
+    // several assemblies contribute to the System namespace, Roslyn gives it no containing assembly.
+    [Theory(DisplayName = "Generator should report AKKASG003 for an unsupported or missing field type")]
+    [InlineData("HashSet<int>")]
+    [InlineData("System.Missing")]
+    [InlineData("System.Missing<int>")]
+    public void Generator_should_report_AKKASG003_for_unsupported_exotic_type(string fieldType)
     {
-        const string source = """
+        var source = $$"""
             #nullable enable
             using System.Collections.Generic;
             using Akka.Actor;
@@ -803,10 +808,8 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
                 public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
             }
 
-            // HashSet<T> is deliberately outside the supported set (T[], List<T>, IReadOnlyList<T>,
-            // Dictionary<TKey,TValue>) -- the scope boundary must still fail with AKKASG003.
             [AkkaSerializable(Manifest = "exotic-v1")]
-            public sealed record Exotic([property: AkkaField(1)] HashSet<int> Value) : IProtocol;
+            public sealed record Exotic([property: AkkaField(1)] {{fieldType}} Value) : IProtocol;
             """;
 
         var diagnostics = RunGenerator(source);

@@ -2297,7 +2297,7 @@ public sealed partial class AkkaSerializerGenerator
 
         var definition = namedType.OriginalDefinition;
 
-        if (definition.ContainingAssembly.Name == "FSharp.Core"
+        if (definition.ContainingAssembly?.Name == "FSharp.Core"
             && definition.ContainingNamespace.ToDisplayString() == "Microsoft.FSharp.Collections")
         {
             switch (definition.MetadataName)
