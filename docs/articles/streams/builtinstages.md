@@ -1051,6 +1051,8 @@ the flow with a ``BufferOverflowException``.
 These stages either take a stream and turn it into a stream of streams (nesting) or they take a stream that contains
 nested streams and turn them into a stream of elements instead (flattening).
 
+See [Working with Substreams](xref:streams-substreams) for examples and common mistakes.
+
 ### PrefixAndTail
 
 Take up to `n` elements from the stream (less than `n` only if the upstream completes before emitting `n` elements)
