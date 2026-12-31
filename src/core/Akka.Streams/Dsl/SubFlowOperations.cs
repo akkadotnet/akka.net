@@ -363,9 +363,9 @@ namespace Akka.Streams.Dsl
         /// Same as <see cref="SelectAsync{TIn,TOut,TMat,TClosed}"/>, but takes a function that returns a <see cref="ValueTask{TResult}"/>.
         /// Prefer it when <paramref name="asyncMapper"/> often completes synchronously or is backed by pooled value tasks.
         /// Elements are emitted in the order they were received, and failed or cancelled tasks are handled by the
-        /// supervision strategy just like in <see cref="SelectAsync{TIn,TOut,TMat,TClosed}"/>. The strategy always sees the original
-        /// exception, where <see cref="SelectAsync{TIn,TOut,TMat,TClosed}"/> passes an <see cref="AggregateException"/> when the task
-        /// had already failed.
+        /// supervision strategy just like in <see cref="SelectAsync{TIn,TOut,TMat,TClosed}"/>. The strategy sees the exception that
+        /// awaiting the value task throws. This only differs from <see cref="SelectAsync{TIn,TOut,TMat,TClosed}"/> for a <see cref="Task"/> that holds
+        /// several exceptions, which that operator reports as an <see cref="AggregateException"/>.
         /// <para>
         /// Emits when the task returned by the provided function finishes for the next element in sequence
         /// </para>

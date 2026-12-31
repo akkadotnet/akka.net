@@ -662,8 +662,14 @@ namespace Akka.Streams.Implementation
             // Awaiting a task that failed with more than one exception only throws the first one
             private static async ValueTask<T> KeepAllErrors<T>(Task<T> task)
             {
-                await KeepAllErrors((Task)task).ConfigureAwait(false);
-                return task.Result;
+                try
+                {
+                    return await task.ConfigureAwait(false);
+                }
+                catch when (task.Exception is { InnerExceptions.Count: > 1 })
+                {
+                    throw task.Exception;
+                }
             }
 
             private static async ValueTask KeepAllErrors(Task task)

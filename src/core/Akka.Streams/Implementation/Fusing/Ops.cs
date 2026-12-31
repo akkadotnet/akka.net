@@ -2665,15 +2665,11 @@ namespace Akka.Streams.Implementation.Fusing
             protected override ValueTask<TOut> Invoke(TIn message)
                 => new(_mapFunc(message) ?? throw new NullReferenceException("The function passed to SelectAsync returned null instead of a task"));
 
-            // A task that had already failed is reported with its AggregateException, one that fails later with the
-            // exception that awaiting it throws. Existing deciders may depend on it.
+            // Awaiting a task throws only its first fault. Read the completed task to preserve all of them.
             protected override SlimResult<TOut> GetCompleted(ValueTask<TOut> task)
-            {
-                var result = Result.FromTask(task.AsTask());
-                return result.IsSuccess
-                    ? SlimResult<TOut>.ForSuccess(result.Value!)
-                    : SlimResult<TOut>.ForError(result.Exception!);
-            }
+                => task.IsCompletedSuccessfully
+                    ? base.GetCompleted(task)
+                    : SlimResult<TOut>.ForError(Result.FromTask(task.AsTask()).Exception!);
         }
 
         #endregion

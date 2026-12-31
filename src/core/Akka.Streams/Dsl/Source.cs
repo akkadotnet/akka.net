@@ -781,8 +781,9 @@ namespace Akka.Streams.Dsl
         /// Same as <see cref="UnfoldAsync{TState,TElem}"/>, but takes a function that returns a <see cref="ValueTask{TResult}"/>.
         /// It allocates less, and emits directly when the function completes synchronously.
         /// <para/>
-        /// When the task fails, the stream fails with the original exception, where <see cref="UnfoldAsync{TState,TElem}"/>
-        /// fails with an <see cref="AggregateException"/> that contains it.
+        /// When the task fails, the stream fails with the exception that awaiting it throws. This only differs from
+        /// <see cref="UnfoldAsync{TState,TElem}"/> for a <see cref="Task"/> that holds several exceptions, which that
+        /// operator reports as an <see cref="AggregateException"/>.
         /// </summary>
         /// <typeparam name="TState">The type of state carried between calls to <paramref name="unfoldAsync"/>.</typeparam>
         /// <typeparam name="TElem">The type of elements emitted by the source.</typeparam>

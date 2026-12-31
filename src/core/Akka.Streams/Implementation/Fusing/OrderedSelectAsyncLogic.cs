@@ -31,14 +31,14 @@ internal abstract class OrderedSelectAsyncLogic<TIn, TOut> : InAndOutGraphStageL
     /// </summary>
     private sealed class Holder
     {
-        private readonly Action<Holder> _callback;
+        private readonly OrderedSelectAsyncLogic<TIn, TOut> _logic;
         private readonly Action _continuation;
         private ValueTask<TOut> _pending;
         private SlimResult<TOut> _completed;
 
-        public Holder(Action<Holder> callback)
+        public Holder(OrderedSelectAsyncLogic<TIn, TOut> logic)
         {
-            _callback = callback;
+            _logic = logic;
             _continuation = OnTaskCompleted;
             Element = SlimResult<TOut>.NotYetReady;
         }
@@ -60,8 +60,8 @@ internal abstract class OrderedSelectAsyncLogic<TIn, TOut> : InAndOutGraphStageL
         {
             var task = _pending;
             _pending = default;
-            _completed = SlimResult<TOut>.FromValueTask(task);
-            _callback(this);
+            _completed = _logic.GetCompleted(task);
+            _logic._taskCallback(this);
         }
 
         public SlimResult<TOut> TakeCompleted()
@@ -108,11 +108,13 @@ internal abstract class OrderedSelectAsyncLogic<TIn, TOut> : InAndOutGraphStageL
     protected abstract ValueTask<TOut> Invoke(TIn message);
 
     /// <summary>
-    /// Consumes a task that had already completed when <see cref="Invoke"/> returned it.
+    /// Consumes a completed task. Called exactly once for each task that <see cref="Invoke"/> returned, either right
+    /// away or once the task has completed. In the second case it runs on the thread that completed the task, so it
+    /// must not touch the state of the stage.
     /// </summary>
     protected virtual SlimResult<TOut> GetCompleted(ValueTask<TOut> task) => SlimResult<TOut>.FromValueTask(task);
 
-    private Holder RentHolder() => _freeHolders.TryPop(out var holder) ? holder : new Holder(_taskCallback);
+    private Holder RentHolder() => _freeHolders.TryPop(out var holder) ? holder : new Holder(this);
 
     public override void OnPush()
     {
