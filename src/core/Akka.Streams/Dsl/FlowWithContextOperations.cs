@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Akka.Event;
 using Akka.Streams.Implementation.Fusing;
 
 namespace Akka.Streams.Dsl
@@ -153,6 +154,56 @@ namespace Akka.Streams.Dsl
                 (x.Item1, mapContext(x.Item2)));
             return flow.Via(Flow.FromGraph(stage));
         }
+
+        /// <summary>
+        /// Context-preserving variant of <see cref="FlowOperations.SelectError{TIn,TOut,TMat}"/>
+        /// </summary>
+        /// <param name="flow">The stream whose failure is transformed.</param>
+        /// <param name="selector">Receives the failure cause and returns the new cause, return the original exception if no other should be applied</param>
+        public static FlowWithContext<TIn, TCtxIn, TOut, TCtxOut, TMat> SelectError<TIn, TCtxIn, TOut, TCtxOut, TMat>(
+            this FlowWithContext<TIn, TCtxIn, TOut, TCtxOut, TMat> flow, Func<Exception, Exception> selector) =>
+            flow.Via(Flow.Create<(TOut, TCtxOut)>().SelectError(selector));
+
+        /// <summary>
+        /// Context-preserving variant of <see cref="FlowOperations.Throttle{TIn,TOut,TMat}(Flow{TIn, TOut, TMat}, int, TimeSpan, int, ThrottleMode)"/>
+        /// </summary>
+        /// <param name="flow">The stream whose emission rate is limited.</param>
+        /// <param name="elements">The number of element tokens replenished during each <paramref name="per"/> interval.</param>
+        /// <param name="per">The interval over which <paramref name="elements"/> tokens are replenished.</param>
+        /// <param name="maximumBurst">The maximum token bucket capacity, which controls burst size.</param>
+        /// <param name="mode">Controls whether excess upstream rate is delayed or causes the stream to fail.</param>
+        public static FlowWithContext<TIn, TCtxIn, TOut, TCtxOut, TMat> Throttle<TIn, TCtxIn, TOut, TCtxOut, TMat>(
+            this FlowWithContext<TIn, TCtxIn, TOut, TCtxOut, TMat> flow, int elements, TimeSpan per, int maximumBurst, ThrottleMode mode) =>
+            flow.Via(Flow.Create<(TOut, TCtxOut)>().Throttle(elements, per, maximumBurst, mode));
+
+        /// <summary>
+        /// Context-preserving variant of <see cref="FlowOperations.Throttle{TIn,TOut,TMat}(Flow{TIn, TOut, TMat}, int, TimeSpan, int, Func{TOut, int}, ThrottleMode)"/>
+        /// </summary>
+        /// <param name="flow">The stream whose weighted emission rate is limited.</param>
+        /// <param name="cost">The token budget replenished during each <paramref name="per"/> interval.</param>
+        /// <param name="per">The interval over which <paramref name="cost"/> tokens are replenished.</param>
+        /// <param name="maximumBurst">The maximum token bucket capacity, which controls burst size.</param>
+        /// <param name="calculateCost">Returns the cost of each element. It does not receive the context.</param>
+        /// <param name="mode">Controls whether excess upstream rate is delayed or causes the stream to fail.</param>
+        public static FlowWithContext<TIn, TCtxIn, TOut, TCtxOut, TMat> Throttle<TIn, TCtxIn, TOut, TCtxOut, TMat>(
+            this FlowWithContext<TIn, TCtxIn, TOut, TCtxOut, TMat> flow, int cost, TimeSpan per, int maximumBurst, Func<TOut, int> calculateCost, ThrottleMode mode) =>
+            flow.Via(Flow.Create<(TOut, TCtxOut)>().Throttle(cost, per, maximumBurst, x => calculateCost(x.Item1), mode));
+
+        /// <summary>
+        /// Context-preserving variant of <see cref="FlowOperations.Log{TIn,TOut,TMat}"/>. The context is not logged.
+        /// </summary>
+        /// <param name="flow">The stream whose signals are logged.</param>
+        /// <param name="name">The name included in log messages.</param>
+        /// <param name="extract">Selects the value included in log messages. The element itself is logged by default.</param>
+        /// <param name="log">The logger used to write stream events.</param>
+        /// <param name="logLevel">The level used to log element and completion signals.</param>
+        public static FlowWithContext<TIn, TCtxIn, TOut, TCtxOut, TMat> Log<TIn, TCtxIn, TOut, TCtxOut, TMat>(
+            this FlowWithContext<TIn, TCtxIn, TOut, TCtxOut, TMat> flow, string name, Func<TOut, object>? extract = null,
+            ILoggingAdapter? log = null, LogLevel logLevel = LogLevel.DebugLevel)
+        {
+            Func<(TOut, TCtxOut), object> extractElement = extract is null ? x => x.Item1! : x => extract(x.Item1);
+            return flow.Via(Flow.Create<(TOut, TCtxOut)>().Log(name, extractElement, log, logLevel));
+        }
     }
 
     public static class SourceWithContextOperations
@@ -294,6 +345,56 @@ namespace Akka.Streams.Dsl
             var stage = new Select<(TOut, TCtx), (TOut, TCtx2)>(x =>
                 (x.Item1, mapContext(x.Item2)));
             return flow.Via(Flow.FromGraph(stage));
+        }
+
+        /// <summary>
+        /// Context-preserving variant of <see cref="SourceOperations.SelectError{TOut,TMat}"/>
+        /// </summary>
+        /// <param name="flow">The stream whose failure is transformed.</param>
+        /// <param name="selector">Receives the failure cause and returns the new cause, return the original exception if no other should be applied</param>
+        public static SourceWithContext<TOut, TCtx, TMat> SelectError<TOut, TCtx, TMat>(
+            this SourceWithContext<TOut, TCtx, TMat> flow, Func<Exception, Exception> selector) =>
+            flow.Via(Flow.Create<(TOut, TCtx)>().SelectError(selector));
+
+        /// <summary>
+        /// Context-preserving variant of <see cref="SourceOperations.Throttle{TOut,TMat}(Source{TOut, TMat}, int, TimeSpan, int, ThrottleMode)"/>
+        /// </summary>
+        /// <param name="flow">The stream whose emission rate is limited.</param>
+        /// <param name="elements">The number of element tokens replenished during each <paramref name="per"/> interval.</param>
+        /// <param name="per">The interval over which <paramref name="elements"/> tokens are replenished.</param>
+        /// <param name="maximumBurst">The maximum token bucket capacity, which controls burst size.</param>
+        /// <param name="mode">Controls whether excess upstream rate is delayed or causes the stream to fail.</param>
+        public static SourceWithContext<TOut, TCtx, TMat> Throttle<TOut, TCtx, TMat>(
+            this SourceWithContext<TOut, TCtx, TMat> flow, int elements, TimeSpan per, int maximumBurst, ThrottleMode mode) =>
+            flow.Via(Flow.Create<(TOut, TCtx)>().Throttle(elements, per, maximumBurst, mode));
+
+        /// <summary>
+        /// Context-preserving variant of <see cref="SourceOperations.Throttle{TOut,TMat}(Source{TOut, TMat}, int, TimeSpan, int, Func{TOut, int}, ThrottleMode)"/>
+        /// </summary>
+        /// <param name="flow">The stream whose weighted emission rate is limited.</param>
+        /// <param name="cost">The token budget replenished during each <paramref name="per"/> interval.</param>
+        /// <param name="per">The interval over which <paramref name="cost"/> tokens are replenished.</param>
+        /// <param name="maximumBurst">The maximum token bucket capacity, which controls burst size.</param>
+        /// <param name="calculateCost">Returns the cost of each element. It does not receive the context.</param>
+        /// <param name="mode">Controls whether excess upstream rate is delayed or causes the stream to fail.</param>
+        public static SourceWithContext<TOut, TCtx, TMat> Throttle<TOut, TCtx, TMat>(
+            this SourceWithContext<TOut, TCtx, TMat> flow, int cost, TimeSpan per, int maximumBurst, Func<TOut, int> calculateCost, ThrottleMode mode) =>
+            flow.Via(Flow.Create<(TOut, TCtx)>().Throttle(cost, per, maximumBurst, x => calculateCost(x.Item1), mode));
+
+        /// <summary>
+        /// Context-preserving variant of <see cref="SourceOperations.Log{TOut,TMat}"/>. The context is not logged.
+        /// </summary>
+        /// <param name="flow">The stream whose signals are logged.</param>
+        /// <param name="name">The name included in log messages.</param>
+        /// <param name="extract">Selects the value included in log messages. The element itself is logged by default.</param>
+        /// <param name="log">The logger used to write stream events.</param>
+        /// <param name="logLevel">The level used to log element and completion signals.</param>
+        public static SourceWithContext<TOut, TCtx, TMat> Log<TOut, TCtx, TMat>(
+            this SourceWithContext<TOut, TCtx, TMat> flow, string name, Func<TOut, object>? extract = null,
+            ILoggingAdapter? log = null, LogLevel logLevel = LogLevel.DebugLevel)
+        {
+            Func<(TOut, TCtx), object> extractElement = extract is null ? x => x.Item1! : x => extract(x.Item1);
+            return flow.Via(Flow.Create<(TOut, TCtx)>().Log(name, extractElement, log, logLevel));
         }
     }
 }
