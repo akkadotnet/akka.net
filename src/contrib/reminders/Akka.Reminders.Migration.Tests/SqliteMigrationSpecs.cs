@@ -132,9 +132,8 @@ VALUES
         await ExecuteSqlAsync(connStr, MigrationSql);
 
         using var migrationTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var policySql = await File.ReadAllTextAsync(
-            Path.Combine(AppContext.BaseDirectory, "RetryPolicyMigrations", "sqlite.sql"), migrationTimeout.Token);
-        await ExecuteSqlAsync(connStr, policySql, migrationTimeout.Token);
+        await using (var connection = new SqliteConnection(connStr))
+            await MigrationScripts.ApplyAsync(connection, "sqlite.sql", migrationTimeout.Token);
 
         // Mark the seed row as completed so it doesn't interfere with API tests
         // (its payload isn't valid Akka serialization — it exists only to test the migration backfill)
@@ -160,7 +159,7 @@ VALUES
         }
     }
 
-    [Fact(DisplayName = "Should_PreserveDueTimeAndUseBoundedPolicy_When_MigratingExistingRows")]
+    [Fact(DisplayName = "Should_PreserveDueTimeAndBackfillDefaults_When_MigratingExistingRows")]
     public async Task MigratedData_ShouldHaveDueTimeEqualToWhenUtc()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -171,7 +170,7 @@ VALUES
         await using var connection = new SqliteConnection(connStr);
         await connection.OpenAsync(ct);
         await using var cmd = new SqliteCommand(
-            "SELECT when_utc, due_time_utc, retry_policy FROM scheduled_reminders WHERE reminder_key = 'seed-reminder'",
+            "SELECT when_utc, due_time_utc, retry_policy, scope, revision FROM scheduled_reminders WHERE reminder_key = 'seed-reminder'",
             connection);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         Assert.True(await reader.ReadAsync(ct));
@@ -179,6 +178,8 @@ VALUES
         var dueTimeUtc = reader.GetString(1);
         Assert.Equal(whenUtc, dueTimeUtc);
         Assert.Equal((int)ReminderRetryPolicy.UseConfiguredAttemptLimit, reader.GetInt32(2));
+        Assert.Equal("default", reader.GetString(3));
+        Assert.Equal(0L, reader.GetInt64(4));
     }
 
     [Theory(DisplayName = "Should_PreserveRetryPolicy_When_SchedulingOnManuallyMigratedSchema")]
@@ -238,11 +239,15 @@ VALUES
 
         var targetReminder = pending.Reminders.FirstOrDefault(r => r.Key == key);
         Assert.NotNull(targetReminder);
+        Assert.Equal(1L, targetReminder.Revision);
 
         // Move to AwaitingAck via CommitReminderMutationsAsync
         var deliveredAt = now;
         var ackDeadline = now.AddMinutes(5);
-        var awaitingAck = new AwaitingAckReminder(entity, key, targetReminder.DueTimeUtc, deliveredAt, ackDeadline);
+        var awaitingAck = new AwaitingAckReminder(entity, key, targetReminder.DueTimeUtc, deliveredAt, ackDeadline)
+        {
+            ExpectedRevision = targetReminder.Revision
+        };
         var batch = new ReminderMutationBatch([], [], [awaitingAck]);
         var commitResult = await _storage.CommitReminderMutationsAsync(batch, default);
         Assert.True(commitResult);
