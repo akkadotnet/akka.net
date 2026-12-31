@@ -1915,6 +1915,41 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             diagnostic.GetMessage(null).Contains("generic", StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "Generator should report AKKASG032 and emit nothing when the [AkkaSerializer] class is nested")]
+    public void Generator_should_report_AKKASG032_when_nested()
+    {
+        const string source = """
+            #nullable enable
+            using Akka.Serialization.V2;
+
+            namespace DiagnosticSample;
+
+            public interface IProtocol
+            {
+            }
+
+            public partial class Outer
+            {
+                [AkkaSerializer<IProtocol>("sample", 130016)]
+                public sealed partial class NestedSerializer : AkkaSerializer
+                {
+                }
+            }
+
+            [AkkaSerializable(Manifest = "outer-v1")]
+            public sealed record Message([property: AkkaField(1)] string Value) : IProtocol;
+            """;
+
+        var result = GeneratorTestHarness.Run(source);
+
+        result.GeneratorDiagnostics.Should().ContainSingle(diagnostic =>
+            diagnostic.Id == "AKKASG032" &&
+            diagnostic.Severity == DiagnosticSeverity.Error &&
+            diagnostic.GetMessage(null).Contains("NestedSerializer", StringComparison.Ordinal) &&
+            diagnostic.GetMessage(null).Contains("nested inside another type", StringComparison.Ordinal));
+        result.GeneratedSources.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "Generator should not report AKKASG032 for a well-formed [AkkaSerializer] class")]
     public void Generator_should_not_report_AKKASG032_for_valid_shape()
     {
