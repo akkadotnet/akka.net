@@ -100,6 +100,7 @@ namespace Akka.Cluster.Sharding.Tests
         public void ClusterShardingMessageSerializer_must_be_able_to_serializable_ShardCoordinator_remote_messages()
         {
             CheckSerialization(new ShardCoordinator.Register(region1));
+            CheckSerialization(new ShardCoordinator.Register(region1, ImmutableHashSet.Create("a", "b")));
             CheckSerialization(new ShardCoordinator.RegisterProxy(regionProxy1));
             CheckSerialization(new ShardCoordinator.RegisterAck(region1));
             CheckSerialization(new ShardCoordinator.GetShardHome("a"));

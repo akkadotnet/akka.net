@@ -24,6 +24,12 @@ message ActorRefMessage {
   string ref = 1;
 }
 
+// Older versions send and read an ActorRefData here, so region has to stay field 1.
+message Register {
+  string region = 1;
+  repeated string shards = 2;
+}
+
 message ShardIdMessage {
   string shard = 1;
 }

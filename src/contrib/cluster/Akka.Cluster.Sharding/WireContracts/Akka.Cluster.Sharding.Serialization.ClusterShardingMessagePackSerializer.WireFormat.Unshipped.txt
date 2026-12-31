@@ -1,1 +1,2 @@
 # Record additions here until they ship.
+field BA 2 = Shards: Array<String> nullable optional
