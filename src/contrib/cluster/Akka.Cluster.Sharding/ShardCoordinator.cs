@@ -1822,6 +1822,15 @@ namespace Akka.Cluster.Sharding
                     return true;
 
                 case ShardStopped m:
+                    if (!_rebalanceInProgress.ContainsKey(m.Shard) && _unAckedHostShards.ContainsKey(m.Shard))
+                    {
+                        // A region answers HostShard at once, so this one was sent before the region received it.
+                        // It is about an earlier incarnation of the shard, and the region is about to start the next one.
+                        Log.Debug("{0}: Ignoring ShardStopped for shard [{1}] from [{2}] - HostShard has not been acknowledged yet.",
+                            TypeName, m.Shard, _context.Sender);
+                        return true;
+                    }
+
                     // Ported from Pekko: clean up unAckedHostShards when shard reports stopped
                     if (_unAckedHostShards.TryGetValue(m.Shard, out var stopCancel))
                     {
@@ -1843,10 +1852,13 @@ namespace Akka.Cluster.Sharding
                             Log.Info("{0}: Shard [{1}] stopped - performing late deallocation " +
                                      "(rebalance worker timed out). Sender [{2}] matches current owner.",
                                 TypeName, m.Shard, _context.Sender);
+                            // defer requests for the shard home until the old home has been removed, as for a rebalance
+                            _rebalanceInProgress = _rebalanceInProgress.SetItem(m.Shard, ImmutableHashSet<IActorRef>.Empty);
                             Update(new ShardHomeDeallocated(m.Shard), evt =>
                             {
                                 State = State.Updated(evt);
                                 Log.Debug("{0}: Shard [{1}] deallocated (late)", TypeName, m.Shard);
+                                ClearRebalanceInProgress(m.Shard);
                                 AllocateShardHomesForRememberEntities();
                                 _context.Self.Tell(new GetShardHome(m.Shard), _ignoreRef);
                             });
@@ -2095,6 +2107,16 @@ namespace Akka.Cluster.Sharding
                 }
                 _rebalanceInProgress = _rebalanceInProgress.Remove(shard);
             }
+        }
+
+        /// <summary>
+        /// The deallocation of a shard could not be stored, so the shard keeps its home. The region that has stopped it
+        /// reports that again when it is told that it still is the home.
+        /// </summary>
+        internal void DeallocationRejected(ShardId shard)
+        {
+            Log.Warning("{0}: Deallocation of shard [{1}] was rejected. It will be retried.", TypeName, shard);
+            ClearRebalanceInProgress(shard);
         }
 
         private void DeferGetShardHomeRequest(ShardId shard, IActorRef from)

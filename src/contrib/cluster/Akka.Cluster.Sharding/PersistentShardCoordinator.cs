@@ -225,6 +225,16 @@ namespace Akka.Cluster.Sharding
             Persist(e, handler);
         }
 
+        /// <inheritdoc cref="Eventsourced.OnPersistRejected"/>
+        protected override void OnPersistRejected(Exception cause, object @event, long sequenceNr)
+        {
+            base.OnPersistRejected(cause, @event, sequenceNr);
+
+            // the handler that was passed to Update is not called for a rejected event
+            if (@event is ShardHomeDeallocated deallocated)
+                _baseImpl.DeallocationRejected(deallocated.Shard);
+        }
+
         private void SaveSnapshotWhenNeeded()
         {
             if (LastSequenceNr % Settings.TuningParameters.SnapshotAfter == 0 && LastSequenceNr != 0)
