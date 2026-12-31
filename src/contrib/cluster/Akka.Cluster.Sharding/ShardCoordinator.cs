@@ -63,7 +63,7 @@ namespace Akka.Cluster.Sharding
             internal readonly IActorRef ShardRegion;
 
             /// <summary>
-            /// The shards that run in the region, or <c>null</c> if the region runs a version that doesn't report them.
+            /// The shards that the region runs or would start again, or <c>null</c> if it runs a version that doesn't report them.
             /// </summary>
             [AkkaField(2)]
             internal readonly IImmutableSet<ShardId>? Shards;
@@ -72,7 +72,7 @@ namespace Akka.Cluster.Sharding
             /// Creates a new <see cref="Register"/> request for a given <paramref name="shardRegion"/>.
             /// </summary>
             /// <param name="shardRegion">The region actor registering with the coordinator.</param>
-            /// <param name="shards">The shards that run in the region.</param>
+            /// <param name="shards">The shards that the region runs or would start again.</param>
             public Register(IActorRef shardRegion, IImmutableSet<ShardId>? shards = null)
             {
                 ShardRegion = shardRegion;
@@ -1899,6 +1899,10 @@ namespace Akka.Cluster.Sharding
                     ContinueGetShardHome(m.Shard, m.ShardRegion, m.GetShardHomeSender);
                     return true;
 
+                case BeginHandOffAck _:
+                    // the answer to ReconcileHostedShards, a rebalance worker gets its own
+                    return true;
+
                 case ShardStarted m:
                     if (_unAckedHostShards.TryGetValue(m.Shard, out var cancel))
                     {
@@ -2453,10 +2457,10 @@ namespace Akka.Cluster.Sharding
                 else
                 {
                     Log.Warning("{0}: Shard [{1}] runs at [{2}], but its home is [{3}]. Stopping it at [{2}].",
-                        TypeName, shard, region, home);
+                        TypeName, shard, region, home?.ToString() ?? "not decided yet");
                     // not a rebalance, the shard keeps its home. The region forgets that it was the home, then stops the shard.
-                    region.Tell(new BeginHandOff(shard), _ignoreRef);
-                    region.Tell(new HandOff(shard), _ignoreRef);
+                    region.Tell(new BeginHandOff(shard), _context.Self);
+                    region.Tell(new HandOff(shard), _context.Self);
                 }
             }
         }

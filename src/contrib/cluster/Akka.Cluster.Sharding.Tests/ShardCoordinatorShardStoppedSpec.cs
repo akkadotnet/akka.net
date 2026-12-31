@@ -264,29 +264,49 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
         }
     }
 
-    [Fact(DisplayName = "Should_StopTheSecondCopy_When_ThePersistedStateDoesNotKnowWhereTheShardRuns")]
-    public async Task Should_StopTheSecondCopy_When_ThePersistedStateDoesNotKnowWhereTheShardRuns()
+    [Fact(DisplayName = "Should_StopTheSecondCopy_When_ThePersistedStateDoesNotKnowThatTheShardRunsOnAnotherNode")]
+    public async Task Should_StopTheSecondCopy_When_ThePersistedStateDoesNotKnowThatTheShardRunsOnAnotherNode()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var coordinator = Sys.ActorOf(PersistentShardCoordinator.Props("Entity", ClusterShardingSettings.Create(Sys), _strategy));
-
-        // the shard runs at the old home, but another region registers first and gets it (#9427)
-        await RegisterAsync(_newHome, ImmutableHashSet<string>.Empty);
-        _strategy.Target = _newHome.Ref;
-        coordinator.Tell(new GetShardHome(ShardId), _newHome.Ref);
-        await _newHome.FishForMessageAsync(m => m is ShardHome, Timeout, cancellationToken: cancellationToken);
-
-        await RegisterAsync(_oldHome, ImmutableHashSet.Create(ShardId, "2", "3"));
-        await _oldHome.FishForMessageAsync(m => m is HandOff { Shard: ShardId }, Timeout, cancellationToken: cancellationToken);
-        foreach (var (shard, home) in new[] { (ShardId, _newHome.Ref), ("2", _oldHome.Ref), ("3", _oldHome.Ref) })
+        var cluster = Cluster.Get(Sys);
+        await cluster.JoinAsync(cluster.SelfAddress, cancellationToken);
+        var otherNode = ActorSystem.Create(Sys.Name, Sys.Settings.Config);
+        try
         {
-            coordinator.Tell(new GetShardHome(shard), _newHome.Ref);
-            var answer = (ShardHome)await _newHome.FishForMessageAsync(m => m is ShardHome, Timeout, cancellationToken: cancellationToken);
-            answer.Should().Be(new ShardHome(shard, home));
+            InitializeLogger(otherNode);
+            var otherCluster = Cluster.Get(otherNode);
+            await otherCluster.JoinAsync(cluster.SelfAddress, cancellationToken);
+            var remoteHome = CreateTestProbe(otherNode);
+            var coordinator = Sys.ActorOf(PersistentShardCoordinator.Props("Entity", ClusterShardingSettings.Create(Sys), _strategy), "coordinator");
+            var remoteCoordinator = await otherNode.ActorSelection(new RootActorPath(cluster.SelfAddress) / "user" / "coordinator")
+                .ResolveOne(Timeout, cancellationToken);
+
+            // the shard runs at the other node, but another region registers first and gets it (#9427)
+            await RegisterAsync(coordinator, _newHome, ImmutableHashSet<string>.Empty);
+            _strategy.Target = _newHome.Ref;
+            coordinator.Tell(new GetShardHome(ShardId), _newHome.Ref);
+            await _newHome.FishForMessageAsync(m => m is ShardHome, Timeout, cancellationToken: cancellationToken);
+
+            await RegisterAsync(remoteCoordinator, remoteHome, ImmutableHashSet.Create(ShardId, "2", "3"));
+            await remoteHome.FishForMessageAsync(m => m is BeginHandOff { Shard: ShardId }, Timeout, cancellationToken: cancellationToken);
+            await remoteHome.FishForMessageAsync(m => m is HandOff { Shard: ShardId }, Timeout, cancellationToken: cancellationToken);
+            remoteHome.LastSender.Should().Be(remoteCoordinator);
+            foreach (var (shard, home) in new[] { (ShardId, _newHome.Ref.Path.Name), ("2", remoteHome.Ref.Path.Name), ("3", remoteHome.Ref.Path.Name) })
+            {
+                coordinator.Tell(new GetShardHome(shard), _newHome.Ref);
+                var answer = (ShardHome)await _newHome.FishForMessageAsync(m => m is ShardHome, Timeout, cancellationToken: cancellationToken);
+                answer.Shard.Should().Be(shard);
+                answer.Ref.Path.Name.Should().Be(home);
+                answer.Ref.Path.Address.HasLocalScope.Should().Be(shard == ShardId);
+            }
+        }
+        finally
+        {
+            await ShutdownAsync(otherNode);
         }
 
-        // the coordinator ignores registrations until it has recovered
-        Task RegisterAsync(TestProbe region, IImmutableSet<string> shards) => AwaitAssertAsync(async () =>
+        // the coordinator ignores registrations until it has recovered and knows the node of the region
+        Task RegisterAsync(IActorRef coordinator, TestProbe region, IImmutableSet<string> shards) => AwaitAssertAsync(async () =>
         {
             coordinator.Tell(new Register(region.Ref, shards), region.Ref);
             await region.ExpectMsgAsync<RegisterAck>(TimeSpan.FromMilliseconds(500), cancellationToken: cancellationToken);

@@ -177,6 +177,21 @@ namespace Akka.Cluster.Sharding.Tests
             await probe.ExpectMsgAsync<ShardRegionStatus>(cancellationToken: cancellationToken);
         }
 
+        /// <summary>
+        /// Stops the coordinator that the region knows, and returns what the region sends to register again.
+        /// </summary>
+        private async Task<ShardCoordinator.Register> RegisterAgainAsync(IActorRef region, CancellationToken cancellationToken)
+        {
+            var previous = CreateTestProbe();
+            region.Tell(new ShardCoordinator.RegisterAck(previous.Ref), previous.Ref);
+            await AwaitRegionAsync(region, cancellationToken);
+            while (_coordinator.HasMessages)
+                await _coordinator.ReceiveOneAsync(TimeSpan.Zero, cancellationToken);
+            Sys.Stop(previous.Ref);
+            return (ShardCoordinator.Register)await _coordinator.FishForMessageAsync(
+                m => m is ShardCoordinator.Register, TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+        }
+
         [Fact(DisplayName = "Should_DeliverMessage_When_SentWhileTheOldShardIsStillStopping")]
         public async Task Should_DeliverMessage_When_SentWhileTheOldShardIsStillStopping()
         {
@@ -328,30 +343,35 @@ namespace Akka.Cluster.Sharding.Tests
         {
             var cancellationToken = TestContext.Current.CancellationToken;
             var (region, entity) = await StartRegionAsync(cancellationToken);
-            (await RegisterAgainAsync()).Shards.Should().BeEquivalentTo(new[] { ShardId });
+            (await RegisterAgainAsync(region, cancellationToken)).Shards.Should().BeEquivalentTo(new[] { ShardId });
 
-            // the new coordinator has another home for the shard, and doesn't wait for an answer
-            region.Tell(new ShardCoordinator.BeginHandOff(ShardId), Sys.IgnoreRef);
-            region.Tell(new ShardCoordinator.HandOff(ShardId), Sys.IgnoreRef);
+            // the new coordinator has another home for the shard
+            region.Tell(new ShardCoordinator.BeginHandOff(ShardId), _coordinator.Ref);
+            region.Tell(new ShardCoordinator.HandOff(ShardId), _coordinator.Ref);
             await _stopProbe.ExpectMsgAsync("stopping", TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
-            (await RegisterAgainAsync()).Shards.Should().BeEmpty("the shard is stopping");
+            (await RegisterAgainAsync(region, cancellationToken)).Shards.Should().BeEmpty("the shard is stopping");
 
             await WatchAsync(entity);
             entity.Tell("stop-now");
             await ExpectTerminatedAsync(entity, TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+        }
 
-            async Task<ShardCoordinator.Register> RegisterAgainAsync()
-            {
-                // the region registers again when its coordinator stops
-                var previous = CreateTestProbe();
-                region.Tell(new ShardCoordinator.RegisterAck(previous.Ref), previous.Ref);
-                await AwaitRegionAsync(region, cancellationToken);
-                while (_coordinator.HasMessages)
-                    await _coordinator.ReceiveOneAsync(TimeSpan.Zero, cancellationToken);
-                Sys.Stop(previous.Ref);
-                return (ShardCoordinator.Register)await _coordinator.FishForMessageAsync(
-                    m => m is ShardCoordinator.Register, TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
-            }
+        [Fact(DisplayName = "Should_ReportAStoppedShard_When_ItWouldStartTheShardAgain")]
+        public async Task Should_ReportAStoppedShard_When_ItWouldStartTheShardAgain()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var (region, _) = await StartRegionAsync(cancellationToken);
+
+            // like a shard that lost its lease
+            var shard = await Sys.ActorSelection(region.Path / ShardId).ResolveOne(TimeSpan.FromSeconds(5), cancellationToken);
+            await WatchAsync(shard);
+            Sys.Stop(shard);
+            await ExpectTerminatedAsync(shard, TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+            await AwaitRegionAsync(region, cancellationToken);
+            (await RegisterAgainAsync(region, cancellationToken)).Shards.Should().BeEquivalentTo(new[] { ShardId });
+
+            region.Tell(new ShardCoordinator.BeginHandOff(ShardId), _coordinator.Ref);
+            (await RegisterAgainAsync(region, cancellationToken)).Shards.Should().BeEmpty("the region is no longer the home");
         }
 
         [Fact(DisplayName = "Should_AnswerEveryHandOff_When_ItWasRequestedAgainWhileTheShardWasStopping")]
