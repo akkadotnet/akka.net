@@ -512,7 +512,12 @@ namespace Akka.Remote
             }
 
             if (!HasAddress(actorPath?.Address))
-                return CreateRemoteRef(actorPath, localAddress);
+            {
+                // the path of IgnoreRef has no host, so it can't become a remote reference
+                return IgnoreActorRef.IsIgnoreRefPath(path)
+                    ? (IInternalActorRef)IgnoreRef
+                    : CreateRemoteRef(actorPath, localAddress);
+            }
 
             //the actor's local address was already included in the ActorPath
 
