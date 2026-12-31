@@ -351,6 +351,41 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+#nullable enable
+        [Fact(DisplayName = "GroupBy must skip closed keys at capacity and keep delivering to active keys")]
+        public async Task Should_SkipClosedKeys_When_AtCapacity()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                // Take closes key 1 after two elements. Even if the next 1 races with
+                // cancellation, the following 1 reaches GroupBy after the key closes.
+                var result = await Source.From(new[] { 1, 2, 1, 1, 1, 2 })
+                    .GroupBy(2, i => i)
+                    .Take(2)
+                    .MergeToSource()
+                    .RunWith(Sink.Seq<int>(), Materializer)
+                    .WaitAsync(RemainingOrDefault);
+
+                result.Should().BeEquivalentTo(new[] { 1, 1, 2, 2 });
+            }, Materializer);
+        }
+
+        [Fact(DisplayName = "GroupBy must count closed keys toward the limit for a new key")]
+        public async Task Should_FailForNewKey_When_ClosedKeysCountTowardCapacity()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var result = Source.From(new[] { 1, 1, 2 })
+                    .GroupBy(1, i => i)
+                    .Take(1)
+                    .MergeToSource()
+                    .RunWith(Sink.Seq<int>(), Materializer);
+
+                await Assert.ThrowsAsync<TooManySubstreamsOpenException>(() => result.WaitAsync(RemainingOrDefault));
+            }, Materializer);
+        }
+#nullable restore
+
         [Fact]
         public async Task GroupBy_must_fail_when_exceeding_maxSubStreams()
         {
