@@ -817,6 +817,34 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
         diagnostics.Should().Contain(diagnostic => diagnostic.Id == "AKKASG003" && diagnostic.Severity == DiagnosticSeverity.Error);
     }
 
+    [Fact(DisplayName = "Generator should still generate the serializer when a message names a missing interface")]
+    public void Generator_should_not_crash_when_message_names_a_missing_interface()
+    {
+        const string source = """
+            #nullable enable
+            using Akka.Serialization.V2;
+
+            namespace DiagnosticSample;
+
+            public interface IProtocol
+            {
+            }
+
+            [AkkaSerializer<IProtocol>("sample", 121005)]
+            public sealed partial class SampleSerializer : AkkaSerializer
+            {
+            }
+
+            [AkkaSerializable(Manifest = "message-v1")]
+            public sealed record Message([property: AkkaField(1)] int Value) : IProtocol, IMissing;
+            """;
+
+        var result = GeneratorTestHarness.Run(source);
+
+        result.GeneratorDiagnostics.Should().BeEmpty();
+        result.GeneratedSources.Should().ContainSingle();
+    }
+
     [Fact(DisplayName = "Generator should report AKKASG003 for a collection whose element type is unsupported")]
     public void Generator_should_report_AKKASG003_for_collection_of_unsupported_element()
     {

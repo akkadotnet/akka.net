@@ -1538,8 +1538,10 @@ public sealed partial class AkkaSerializerGenerator
             if (baseType.IsAbstract && IsLocal(baseType))
                 yield return baseType;
 
+        // Roslyn can report an unresolved type as belonging to this assembly, but generated code can't name it.
         bool IsLocal(INamedTypeSymbol type)
-            => SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, symbol.ContainingAssembly)
+            => type.TypeKind != TypeKind.Error
+                && SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, symbol.ContainingAssembly)
                 && compilation.IsSymbolAccessibleWithin(type, compilation.Assembly);
     }
 
