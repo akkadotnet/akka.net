@@ -174,7 +174,7 @@ namespace Akka.Streams.Serialization
             var serializer = system.Serialization.FindSerializerFor(payload);
             var manifest = Akka.Serialization.Serialization.ManifestFor(serializer, payload);
 
-            var p = new Payload
+            var p = new Proto.Msg.Payload
             {
                 EnclosedMessage = UnsafeByteOperations.UnsafeWrap(serializer.ToBinary(payload) ?? throw new SerializationException($"Serializer {serializer.GetType()} returned null for {payload?.GetType()}")),
                 SerializerId = serializer.Identifier
