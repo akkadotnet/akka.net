@@ -2666,15 +2666,18 @@ namespace Akka.Streams.Implementation.Fusing
                 {
                     async Task WaitForTask()
                     {
+                        Result<TOut> result;
                         try
                         {
-                            var result = Result.Success(await task);
-                            _taskCallback((holder, result));
+                            result = Result.Success(await task);
                         }
-                        catch(Exception ex){
-                            var result = Result.Failure<TOut>(ex);
-                            _taskCallback((holder, result));
+                        catch
+                        {
+                            // Await throws only the first fault. Read the completed task to preserve all faults.
+                            result = Result.FromTask(task);
                         }
+
+                        _taskCallback((holder, result));
                     }
 
                     _ = WaitForTask();
@@ -2843,17 +2846,20 @@ namespace Akka.Streams.Implementation.Fusing
                     TryPull(_stage.In);
                 return;
 
-                async Task RunTask(Task<TOut> tt)
+                async Task RunTask(Task<TOut> task)
                 {
+                    Result<TOut> result;
                     try
                     {
-                        var result = Result.Success(await tt);
-                        _taskCallback(result);
+                        result = Result.Success(await task);
                     }
-                    catch (Exception ex)
+                    catch
                     {
-                        _taskCallback(Result.Failure<TOut>(ex));
+                        // Await throws only the first fault. Read the completed task to preserve all faults.
+                        result = Result.FromTask(task);
                     }
+
+                    _taskCallback(result);
                 }
             }
 
