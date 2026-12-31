@@ -286,6 +286,9 @@ public sealed partial class AkkaSerializerGenerator
         /// <summary>Whether the serializer class itself is a generic type definition. See AKKASG032.</summary>
         public required bool IsGeneric { get; init; }
 
+        /// <summary>Whether the serializer class is declared inside another type. See AKKASG032.</summary>
+        public required bool IsNested { get; init; }
+
         /// <summary>Whether the class derives (directly or transitively) from <c>Akka.Serialization.V2.AkkaSerializer</c>. See AKKASG032.</summary>
         public required bool DerivesFromAkkaSerializerBase { get; init; }
 

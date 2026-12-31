@@ -782,10 +782,15 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
         diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "Generator should still report AKKASG003 for a genuinely unsupported exotic collection type")]
-    public void Generator_should_report_AKKASG003_for_unsupported_exotic_type()
+    // HashSet<T> is deliberately outside the supported set. System.Missing does not exist, and because
+    // several assemblies contribute to the System namespace, Roslyn gives it no containing assembly.
+    [Theory(DisplayName = "Generator should report AKKASG003 for an unsupported or missing field type")]
+    [InlineData("HashSet<int>")]
+    [InlineData("System.Missing")]
+    [InlineData("System.Missing<int>")]
+    public void Generator_should_report_AKKASG003_for_unsupported_exotic_type(string fieldType)
     {
-        const string source = """
+        var source = $$"""
             #nullable enable
             using System.Collections.Generic;
             using Akka.Actor;
@@ -803,15 +808,41 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
                 public static partial global::Akka.Serialization.SerializerDetails CreateSerializerDetails(global::Akka.Actor.ExtendedActorSystem system);
             }
 
-            // HashSet<T> is deliberately outside the supported set (T[], List<T>, IReadOnlyList<T>,
-            // Dictionary<TKey,TValue>) -- the scope boundary must still fail with AKKASG003.
             [AkkaSerializable(Manifest = "exotic-v1")]
-            public sealed record Exotic([property: AkkaField(1)] HashSet<int> Value) : IProtocol;
+            public sealed record Exotic([property: AkkaField(1)] {{fieldType}} Value) : IProtocol;
             """;
 
         var diagnostics = RunGenerator(source);
 
         diagnostics.Should().Contain(diagnostic => diagnostic.Id == "AKKASG003" && diagnostic.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact(DisplayName = "Generator should still generate the serializer when a message names a missing interface")]
+    public void Generator_should_not_crash_when_message_names_a_missing_interface()
+    {
+        const string source = """
+            #nullable enable
+            using Akka.Serialization.V2;
+
+            namespace DiagnosticSample;
+
+            public interface IProtocol
+            {
+            }
+
+            [AkkaSerializer<IProtocol>("sample", 121005)]
+            public sealed partial class SampleSerializer : AkkaSerializer
+            {
+            }
+
+            [AkkaSerializable(Manifest = "message-v1")]
+            public sealed record Message([property: AkkaField(1)] int Value) : IProtocol, IMissing;
+            """;
+
+        var result = GeneratorTestHarness.Run(source);
+
+        result.GeneratorDiagnostics.Should().BeEmpty();
+        result.GeneratedSources.Should().ContainSingle();
     }
 
     [Fact(DisplayName = "Generator should report AKKASG003 for a collection whose element type is unsupported")]
@@ -1913,6 +1944,41 @@ public sealed class AkkaSerializerGeneratorDiagnosticsSpec
             diagnostic.Severity == DiagnosticSeverity.Error &&
             diagnostic.GetMessage(null).Contains("GenericSerializer", StringComparison.Ordinal) &&
             diagnostic.GetMessage(null).Contains("generic", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "Generator should report AKKASG032 and emit nothing when the [AkkaSerializer] class is nested")]
+    public void Generator_should_report_AKKASG032_when_nested()
+    {
+        const string source = """
+            #nullable enable
+            using Akka.Serialization.V2;
+
+            namespace DiagnosticSample;
+
+            public interface IProtocol
+            {
+            }
+
+            public partial class Outer
+            {
+                [AkkaSerializer<IProtocol>("sample", 130016)]
+                public sealed partial class NestedSerializer : AkkaSerializer
+                {
+                }
+            }
+
+            [AkkaSerializable(Manifest = "outer-v1")]
+            public sealed record Message([property: AkkaField(1)] string Value) : IProtocol;
+            """;
+
+        var result = GeneratorTestHarness.Run(source);
+
+        result.GeneratorDiagnostics.Should().ContainSingle(diagnostic =>
+            diagnostic.Id == "AKKASG032" &&
+            diagnostic.Severity == DiagnosticSeverity.Error &&
+            diagnostic.GetMessage(null).Contains("NestedSerializer", StringComparison.Ordinal) &&
+            diagnostic.GetMessage(null).Contains("nested inside another type", StringComparison.Ordinal));
+        result.GeneratedSources.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "Generator should not report AKKASG032 for a well-formed [AkkaSerializer] class")]

@@ -177,6 +177,52 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+#nullable enable
+        [Theory(DisplayName = "SelectAsync must preserve all faults from a task")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Should_Preserve_All_Task_Faults_When_The_Task_Completes(bool alreadyFaulted)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var failures = new[] { new TestException("first"), new TestException("second") };
+                var task = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var secondMapped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var decidedFailure = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (alreadyFaulted)
+                    task.SetException(failures);
+
+                var probe = Source.From(new[] { 1, 2 })
+                    .SelectAsync(2, element =>
+                    {
+                        if (element == 1)
+                            return task.Task;
+
+                        secondMapped.SetResult();
+                        return Task.FromResult(element);
+                    })
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(exception =>
+                    {
+                        decidedFailure.TrySetResult(exception);
+                        return Directive.Stop;
+                    }))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+                await probe.RequestAsync(2);
+
+                if (!alreadyFaulted)
+                {
+                    // Mapping the second element ensures the stage has accepted the first as a pending task.
+                    await secondMapped.Task.WaitAsync(RemainingOrDefault);
+                    task.SetException(failures);
+                }
+
+                var error = await probe.ExpectErrorAsync().WaitAsync(RemainingOrDefault);
+                error.Should().BeOfType<AggregateException>().Which.InnerExceptions.Should().Equal(failures);
+                (await decidedFailure.Task.WaitAsync(RemainingOrDefault)).Should().BeSameAs(error);
+            }, Materializer);
+        }
+#nullable restore
+
         [Fact]
         public async Task A_Flow_with_SelectAsync_must_signal_task_failure()
         {

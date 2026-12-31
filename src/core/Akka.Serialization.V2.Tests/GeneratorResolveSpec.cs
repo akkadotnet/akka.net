@@ -293,6 +293,7 @@ public sealed class GeneratorResolveSpec
             ClosedGenericSchemas = ImmutableArray<AkkaSerializerGenerator.MessageInfo>.Empty,
             IsPartial = true,
             IsGeneric = false,
+            IsNested = false,
             DerivesFromAkkaSerializerBase = true
         };
     }
