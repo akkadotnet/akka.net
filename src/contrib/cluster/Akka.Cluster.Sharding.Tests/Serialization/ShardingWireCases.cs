@@ -36,6 +36,7 @@ internal static class ShardingWireCases
             (new ShardCoordinator.ShardHomeAllocated("s1", region), "AF", "HomeAllocated"),
             (new ShardCoordinator.ShardHomeDeallocated("s1"), "AG", "HomeDeallocated"),
             (new ShardCoordinator.Register(region), "BA", "Register"),
+            (new ShardCoordinator.Register(region, shardIds), "BA", "RegisterWithShards"),
             (new ShardCoordinator.RegisterProxy(proxy), "BB", "RegisterProxy"),
             (new ShardCoordinator.RegisterAck(region), "BC", "RegisterAck"),
             (new ShardCoordinator.GetShardHome("s1"), "BD", "GetShardHome"),

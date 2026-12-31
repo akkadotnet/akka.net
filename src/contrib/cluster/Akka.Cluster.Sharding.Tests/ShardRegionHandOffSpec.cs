@@ -323,6 +323,37 @@ namespace Akka.Cluster.Sharding.Tests
             await _client.ExpectMsgAsync("ack-second", TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
         }
 
+        [Fact(DisplayName = "Should_ReportItsShards_When_ItRegistersWithANewCoordinator")]
+        public async Task Should_ReportItsShards_When_ItRegistersWithANewCoordinator()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var (region, entity) = await StartRegionAsync(cancellationToken);
+            (await RegisterAgainAsync()).Shards.Should().BeEquivalentTo(new[] { ShardId });
+
+            // the new coordinator has another home for the shard, and doesn't wait for an answer
+            region.Tell(new ShardCoordinator.BeginHandOff(ShardId), Sys.IgnoreRef);
+            region.Tell(new ShardCoordinator.HandOff(ShardId), Sys.IgnoreRef);
+            await _stopProbe.ExpectMsgAsync("stopping", TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+            (await RegisterAgainAsync()).Shards.Should().BeEmpty("the shard is stopping");
+
+            await WatchAsync(entity);
+            entity.Tell("stop-now");
+            await ExpectTerminatedAsync(entity, TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+
+            async Task<ShardCoordinator.Register> RegisterAgainAsync()
+            {
+                // the region registers again when its coordinator stops
+                var previous = CreateTestProbe();
+                region.Tell(new ShardCoordinator.RegisterAck(previous.Ref), previous.Ref);
+                await AwaitRegionAsync(region, cancellationToken);
+                while (_coordinator.HasMessages)
+                    await _coordinator.ReceiveOneAsync(TimeSpan.Zero, cancellationToken);
+                Sys.Stop(previous.Ref);
+                return (ShardCoordinator.Register)await _coordinator.FishForMessageAsync(
+                    m => m is ShardCoordinator.Register, TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+            }
+        }
+
         [Fact(DisplayName = "Should_AnswerEveryHandOff_When_ItWasRequestedAgainWhileTheShardWasStopping")]
         public async Task Should_AnswerEveryHandOff_When_ItWasRequestedAgainWhileTheShardWasStopping()
         {

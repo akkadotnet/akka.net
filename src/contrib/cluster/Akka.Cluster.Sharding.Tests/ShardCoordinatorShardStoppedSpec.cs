@@ -232,6 +232,67 @@ public sealed class ShardCoordinatorShardStoppedSpec : AkkaSpec
         await _newHome.FishForMessageAsync(m => m is HostShard, Timeout, cancellationToken: cancellationToken);
     }
 
+    [Fact(DisplayName = "Should_KeepOrStopTheShard_When_ARegionRegistersWithShardsThatItRuns")]
+    public async Task Should_KeepOrStopTheShard_When_ARegionRegistersWithShardsThatItRuns()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var coordinator = await StartDDataCoordinatorAsync(cancellationToken);
+        coordinator.Tell(new ShardStarted(ShardId), _oldHome.Ref);
+
+        // the coordinator doesn't know this region, which already runs a shard of the old home and two without a home
+        var region = CreateTestProbe();
+        coordinator.Tell(new Register(region.Ref, ImmutableHashSet.Create(ShardId, "2", "3")), region.Ref);
+        await AcknowledgeUpdateAsync<ShardRegionRegistered>(cancellationToken);
+        await AcknowledgeUpdateAsync<ShardHomeAllocated>(cancellationToken);
+        await AcknowledgeUpdateAsync<ShardHomeAllocated>(cancellationToken);
+
+        var received = new List<object>();
+        for (var i = 0; i < 5; i++)
+            received.Add(await region.ExpectMsgAsync<object>(Timeout, cancellationToken: cancellationToken));
+        received.Should().BeEquivalentTo(new object[]
+        {
+            new RegisterAck(coordinator), new BeginHandOff(ShardId), new HandOff(ShardId), new HostShard("2"), new HostShard("3")
+        }, options => options.RespectingRuntimeTypes());
+        received.FindIndex(m => m is BeginHandOff).Should().BeLessThan(received.FindIndex(m => m is HandOff));
+
+        // the stopped copy doesn't change the home of the shard
+        coordinator.Tell(new ShardStopped(ShardId), region.Ref);
+        foreach (var (shard, home) in new[] { (ShardId, _oldHome.Ref), ("2", region.Ref), ("3", region.Ref) })
+        {
+            coordinator.Tell(new GetShardHome(shard), _newHome.Ref);
+            (await _newHome.ExpectMsgAsync<ShardHome>(Timeout, cancellationToken: cancellationToken)).Should().Be(new ShardHome(shard, home));
+        }
+    }
+
+    [Fact(DisplayName = "Should_StopTheSecondCopy_When_ThePersistedStateDoesNotKnowWhereTheShardRuns")]
+    public async Task Should_StopTheSecondCopy_When_ThePersistedStateDoesNotKnowWhereTheShardRuns()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var coordinator = Sys.ActorOf(PersistentShardCoordinator.Props("Entity", ClusterShardingSettings.Create(Sys), _strategy));
+
+        // the shard runs at the old home, but another region registers first and gets it (#9427)
+        await RegisterAsync(_newHome, ImmutableHashSet<string>.Empty);
+        _strategy.Target = _newHome.Ref;
+        coordinator.Tell(new GetShardHome(ShardId), _newHome.Ref);
+        await _newHome.FishForMessageAsync(m => m is ShardHome, Timeout, cancellationToken: cancellationToken);
+
+        await RegisterAsync(_oldHome, ImmutableHashSet.Create(ShardId, "2", "3"));
+        await _oldHome.FishForMessageAsync(m => m is HandOff { Shard: ShardId }, Timeout, cancellationToken: cancellationToken);
+        foreach (var (shard, home) in new[] { (ShardId, _newHome.Ref), ("2", _oldHome.Ref), ("3", _oldHome.Ref) })
+        {
+            coordinator.Tell(new GetShardHome(shard), _newHome.Ref);
+            var answer = (ShardHome)await _newHome.FishForMessageAsync(m => m is ShardHome, Timeout, cancellationToken: cancellationToken);
+            answer.Should().Be(new ShardHome(shard, home));
+        }
+
+        // the coordinator ignores registrations until it has recovered
+        Task RegisterAsync(TestProbe region, IImmutableSet<string> shards) => AwaitAssertAsync(async () =>
+        {
+            coordinator.Tell(new Register(region.Ref, shards), region.Ref);
+            await region.ExpectMsgAsync<RegisterAck>(TimeSpan.FromMilliseconds(500), cancellationToken: cancellationToken);
+        }, TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
+    }
+
     /// <summary>
     /// The old home asks to shut down. On return it has got <see cref="HandOff"/> for its shard, and has not answered yet.
     /// </summary>

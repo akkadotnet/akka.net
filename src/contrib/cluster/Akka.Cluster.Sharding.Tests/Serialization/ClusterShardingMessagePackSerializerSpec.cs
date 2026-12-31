@@ -252,6 +252,18 @@ public sealed class ClusterShardingMessagePackSerializerSpec : V2PortSpec
         Assert.Same(expected.ShardRegion, restored.ShardRegion);
     }
 
+    [Fact(DisplayName = "Should_ReadRegisterWithoutShards_When_TheRegionRunsAnOlderVersion")]
+    public void Should_ReadRegisterWithoutShards_When_TheRegionRunsAnOlderVersion()
+    {
+        var node = (ExtendedActorSystem)Sys;
+        var path = ShardingWireCases.Path("region");
+        byte[] v2 = [0x81, 0x01, 0xd9, (byte)path.Length, .. Encoding.UTF8.GetBytes(path)];
+        byte[] legacy = [0x0a, (byte)path.Length, .. Encoding.UTF8.GetBytes(path)];
+        var expected = new ShardCoordinator.Register(node.Provider.ResolveActorRef(path));
+        CreateV2(node).FromBinary(v2, "BA").Should().Be(expected);
+        CreateLegacy(node).FromBinary(legacy, "BA").Should().Be(expected);
+    }
+
     [Fact(DisplayName = "Should_UseTheRegisteredPayloadSerializer_When_ShardingEnvelopeWrapsACustomMessage")]
     public async Task Should_UseTheRegisteredPayloadSerializer_When_ShardingEnvelopeWrapsACustomMessage()
     {

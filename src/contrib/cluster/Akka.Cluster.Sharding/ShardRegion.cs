@@ -533,7 +533,10 @@ namespace Akka.Cluster.Sharding
             get
             {
                 if (_entityProps != null)
-                    return new ShardCoordinator.Register(Self);
+                    return new ShardCoordinator.Register(Self, _shards
+                        .Where(s => !_handingOff.ContainsKey(s.Value))
+                        .Select(s => s.Key)
+                        .ToImmutableHashSet());
                 return new ShardCoordinator.RegisterProxy(Self);
             }
         }
