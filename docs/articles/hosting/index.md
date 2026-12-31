@@ -131,11 +131,54 @@ All Akka.Hosting packages ship from the akka.net repository with the same versio
 | `Akka.Persistence.Hosting` | `WithJournal`, `WithSnapshot`, event adapters, and in-memory stores for tests. Every persistence plugin's Hosting package builds on it. |
 | `Akka.Hosting.TestKit` | Testing `AddAkka`-configured applications with xUnit v3. |
 | `Akka.Hosting.TestKit.Xunit2` | The same TestKit for xUnit 2. |
+| `Akka.Hosting.Maui` | `AddAkkaMaui`, which starts the `ActorSystem` in .NET MAUI apps. See [.NET MAUI](#net-maui). |
 
 Plugins outside this repository ship their own `AkkaConfigurationBuilder` extensions. Akka.Persistence.Sql.Hosting is the recommended SQL persistence plugin, and Akka.Management and the Akka.Discovery plugins include Hosting support in their main packages. See [Persistence with Akka.Hosting](persistence.md) and [Akka.Management](../discovery/akka-management.md).
 
-> [!NOTE]
-> `AddAkka` throws `PlatformNotSupportedException` on .NET MAUI. Install `Akka.Hosting.Maui` and call `AddAkkaMaui` instead.
+## .NET MAUI
+
+`AddAkka` starts the `ActorSystem` from an `IHostedService`, and .NET MAUI never starts those ([dotnet/maui#2244](https://github.com/dotnet/maui/issues/2244)). Inside a MAUI app `AddAkka` therefore throws a `PlatformNotSupportedException`. Install `Akka.Hosting.Maui` and call `AddAkkaMaui` instead. It takes the same configuration delegate and starts the `ActorSystem` while `MauiAppBuilder.Build()` runs, so every `WithActors` callback has run before the first page is created:
+
+```csharp
+using Akka.Hosting;
+using Akka.Hosting.Maui;
+
+public static class MauiProgram
+{
+    public static MauiApp CreateMauiApp()
+    {
+        var builder = MauiApp.CreateBuilder();
+        builder.UseMauiApp<App>();
+
+        builder.Services.AddAkkaMaui("MyActorSystem", configurationBuilder =>
+        {
+            configurationBuilder.WithActors((system, registry) =>
+            {
+                registry.Register<MyActor>(system.ActorOf(Props.Create(() => new MyActor()), "my-actor"));
+            });
+        });
+
+        return builder.Build();
+    }
+}
+```
+
+`Build()` blocks the UI thread until startup has finished, and the `WithActors` callbacks run on another thread. A callback can use `await`, but it must not touch the UI.
+
+> [!WARNING]
+> Don't make a startup callback wait for work sent to the UI thread, for example with `MainThread.InvokeOnMainThreadAsync`. That work can't run until `Build()` returns, so the app hangs at startup.
+
+Create actors that use the [`akka.actor.synchronized-dispatcher`](../actors/dispatchers.md#synchronizeddispatcher) after `Build()`, on the UI thread, for example when your first page is created. Creating one in `WithActors` throws. `Akka.Hosting.Maui` 1.5.8 allowed it, so move that code when you upgrade.
+
+The `ActorSystem` is created once and nothing restarts it:
+
+* Run `CoordinatedShutdown` only when the app is exiting for good. Don't run it when the app sleeps or stops, or when a window is destroyed. The app can come back from all of those, and its actors would be dead.
+* `Akka.Hosting.Maui` doesn't handle sleep and resume. If your actors need to know about them, send them a message from your app's lifecycle events.
+* If the `ActorSystem` terminates, the app keeps running without actors. `Akka.Hosting.Maui` 1.5.8 quit the app instead. Watch `ActorSystem.WhenTerminated` if your app has to react.
+
+Disposing the `MauiApp` terminates the `ActorSystem`, and `CoordinatedShutdown` also runs on process exit by default. Mobile platforms can kill an app without doing either, so don't depend on a clean stop. If you dispose the app on the UI thread, stop actors that use the synchronized dispatcher first, or it blocks for about 10 seconds.
+
+`src/aot/Akka.Maui.AOT.App` in the Akka.NET repository is a complete app that uses `AddAkkaMaui` under Native AOT.
 
 ## In This Section
 
