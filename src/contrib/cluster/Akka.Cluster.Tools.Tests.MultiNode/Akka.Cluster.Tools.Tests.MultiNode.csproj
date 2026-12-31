@@ -13,6 +13,7 @@
 
   <ItemGroup>
       <PackageReference Include="Akka.Management" Version="1.5.76" />
+      <PackageReference Include="FsCheck" Version="3.6.1" />
       <PackageReference Include="Microsoft.NET.Test.Sdk" Version="$(TestSdkVersion)" />
       <PackageReference Include="FluentAssertions" Version="$(FluentAssertionsVersion)" />
       <PackageReference Include="xunit.v3" Version="$(Xunit3Version)"/>
