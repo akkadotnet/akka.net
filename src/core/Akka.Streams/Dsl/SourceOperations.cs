@@ -1181,6 +1181,11 @@ namespace Akka.Streams.Dsl
         /// </para>
         /// Cancels when downstream cancels and all substreams cancel
         /// </summary>
+        /// <remarks>
+        /// Operators added to the returned <see cref="SubFlow{TOut,TMat,TClosed}"/> are applied to each substream. Use
+        /// <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> to merge the substreams back into a <see cref="Source{TOut,TMat}"/>,
+        /// or <see cref="SubFlow{TOut,TMat,TClosed}.To{TMat2}"/> to connect each of them to a sink.
+        /// </remarks>
         /// <typeparam name="TOut">The source element type distributed to keyed substreams.</typeparam>
         /// <typeparam name="TMat">The source materialized value type.</typeparam>
         /// <typeparam name="TKey">The key type returned by <paramref name="groupingFunc"/>.</typeparam>
@@ -1220,6 +1225,11 @@ namespace Akka.Streams.Dsl
         /// </para>
         /// Cancels when downstream cancels and all substreams cancel
         /// </summary>
+        /// <remarks>
+        /// Operators added to the returned <see cref="SubFlow{TOut,TMat,TClosed}"/> are applied to each substream. Use
+        /// <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> to merge the substreams back into a <see cref="Source{TOut,TMat}"/>,
+        /// or <see cref="SubFlow{TOut,TMat,TClosed}.To{TMat2}"/> to connect each of them to a sink.
+        /// </remarks>
         /// <typeparam name="TOut">The source element type distributed to keyed substreams.</typeparam>
         /// <typeparam name="TMat">The source materialized value type.</typeparam>
         /// <typeparam name="TKey">The key type returned by <paramref name="groupingFunc"/>.</typeparam>
@@ -1256,7 +1266,7 @@ namespace Akka.Streams.Dsl
         /// are applied to all encountered substreams in the same fashion. Substream mode
         /// is exited either by closing the substream (i.e. connecting it to a <see cref="Sink{TIn,TMat}"/>)
         /// or by merging the substreams back together; see the <see cref="SubFlow{TOut,TMat,TClosed}.To{TMat2}"/> and 
-        /// <see cref="SubFlow{TOut,TMat,TClosed}.MergeSubstreams"/> methods
+        /// <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> methods
         /// on <see cref="SubFlow{TOut,TMat,TClosed}"/> for more information.
         /// 
         /// It is important to note that the substreams also propagate back-pressure as
@@ -1298,6 +1308,9 @@ namespace Akka.Streams.Dsl
         /// emits them to a stream of output streams, always beginning a new one with
         /// the current element if the given predicate returns true for it.
         /// </summary>
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> to merge the substreams back into a <see cref="Source{TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TOut">The source element type distributed among substreams.</typeparam>
         /// <typeparam name="TMat">The source materialized value type.</typeparam>
         /// <param name="flow">The source to split into substreams.</param>
@@ -1323,7 +1336,7 @@ namespace Akka.Streams.Dsl
         /// it is a <see cref="SubFlow{TOut,TMat,TClosed}"/>. This means that after this combinator all transformations
         ///are applied to all encountered substreams in the same fashion.Substream mode
         /// is exited either by closing the substream(i.e.connecting it to a [[Sink]])
-        /// or by merging the substreams back together; see the <see cref="SubFlow{TOut,TMat,TClosed}.To{TMat2}"/> and <see cref="SubFlow{TOut,TMat,TClosed}.MergeSubstreams"/> methods
+        /// or by merging the substreams back together; see the <see cref="SubFlow{TOut,TMat,TClosed}.To{TMat2}"/> and <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> methods
         /// on <see cref="SubFlow{TOut,TMat,TClosed}"/> for more information.
         ///
         /// It is important to note that the substreams also propagate back-pressure as
@@ -1364,6 +1377,9 @@ namespace Akka.Streams.Dsl
         /// emits them to a stream of output streams. It *ends* the current substream when the
         /// predicate is true.
         /// </summary>
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> to merge the substreams back into a <see cref="Source{TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TOut">The source element type distributed among substreams.</typeparam>
         /// <typeparam name="TMat">The source materialized value type.</typeparam>
         /// <param name="flow">The source to split into substreams.</param>

@@ -1308,7 +1308,7 @@ namespace Akka.Streams.Dsl
         /// <see cref="SubFlow{TOut, TMat, TClosed}"/>. This means that after this operator 
         /// all transformations are applied to all encountered substreams in the same fashion. 
         /// Substream mode is exited either by closing the substream (i.e. connecting it to a <see cref="Sink"/>)
-        /// or by merging the substreams back together; see the <c>To</c> and <c>MergeBack</c> methods
+        /// or by merging the substreams back together; see the <see cref="SubFlow{TOut,TMat,TClosed}.To{TMat2}"/> and <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> methods
         /// on <see cref="SubFlow{TOut, TMat, TClosed}"/> for more information.
         /// </para>
         /// <para>
@@ -1365,7 +1365,7 @@ namespace Akka.Streams.Dsl
         /// <see cref="SubFlow{TOut, TMat, TClosed}"/>. This means that after this operator 
         /// all transformations are applied to all encountered substreams in the same fashion. 
         /// Substream mode is exited either by closing the substream (i.e. connecting it to a <see cref="Sink"/>)
-        /// or by merging the substreams back together; see the <c>To</c> and <c>MergeBack</c> methods
+        /// or by merging the substreams back together; see the <see cref="SubFlow{TOut,TMat,TClosed}.To{TMat2}"/> and <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> methods
         /// on <see cref="SubFlow{TOut, TMat, TClosed}"/> for more information.
         /// </para>
         /// <para>
@@ -1413,6 +1413,9 @@ namespace Akka.Streams.Dsl
         /// </para>
         /// See <seealso cref="GroupBy{TIn, TOut, TMat, TKey}(Flow{TIn, TOut, TMat}, int, Func{TOut, TKey}, bool)"/>
         /// </summary> 
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to merge the substreams back into a <see cref="Flow{TIn,TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TIn">The flow input element type.</typeparam>
         /// <typeparam name="TOut">The flow output element type distributed to keyed substreams.</typeparam>
         /// <typeparam name="TMat">The flow materialized value type.</typeparam>
@@ -1436,6 +1439,9 @@ namespace Akka.Streams.Dsl
         /// </para>
         /// See <seealso cref="GroupBy{TIn, TOut, TMat, TKey}(Flow{TIn, TOut, TMat}, int, Func{TOut, TKey}, bool)"/>
         /// </summary> 
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to merge the substreams back into a <see cref="Flow{TIn,TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TIn">The flow input element type.</typeparam>
         /// <typeparam name="TOut">The flow output element type distributed to keyed substreams.</typeparam>
         /// <typeparam name="TMat">The flow materialized value type.</typeparam>
@@ -1471,7 +1477,7 @@ namespace Akka.Streams.Dsl
         /// are applied to all encountered substreams in the same fashion. Substream mode
         /// is exited either by closing the substream (i.e. connecting it to a <see cref="Sink{TIn,TMat}"/>)
         /// or by merging the substreams back together; see the <see cref="SubFlow{TOut,TMat,TClosed}.To{TMat2}"/> and 
-        /// <see cref="SubFlow{TOut,TMat,TClosed}.MergeSubstreams"/> methods
+        /// <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> methods
         /// on <see cref="SubFlow{TOut,TMat,TClosed}"/> for more information.
         /// 
         /// It is important to note that the substreams also propagate back-pressure as
@@ -1514,6 +1520,9 @@ namespace Akka.Streams.Dsl
         /// emits them to a stream of output streams, always beginning a new one with
         /// the current element if the given predicate returns true for it.
         /// </summary>
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to merge the substreams back into a <see cref="Flow{TIn,TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TIn">The flow input element type.</typeparam>
         /// <typeparam name="TOut">The flow output element type distributed among substreams.</typeparam>
         /// <typeparam name="TMat">The flow materialized value type.</typeparam>
@@ -1540,7 +1549,7 @@ namespace Akka.Streams.Dsl
         /// it is a <see cref="SubFlow{TOut,TMat,TClosed}"/>. This means that after this combinator all transformations
         /// are applied to all encountered substreams in the same fashion. Substream mode
         /// is exited either by closing the substream (i.e.connecting it to a <see cref="Sink"/>)
-        /// or by merging the substreams back together; see the <see cref="SubFlow{TOut,TMat,TClosed}.To{TMat2}"/> and <see cref="SubFlow{TOut,TMat,TClosed}.MergeSubstreams"/> methods
+        /// or by merging the substreams back together; see the <see cref="SubFlow{TOut,TMat,TClosed}.To{TMat2}"/> and <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> methods
         /// on <see cref="SubFlow{TOut,TMat,TClosed}"/> for more information.
         ///
         /// It is important to note that the substreams also propagate back-pressure as
@@ -1583,6 +1592,9 @@ namespace Akka.Streams.Dsl
         /// emits them to a stream of output streams. It *ends* the current substream when the
         /// predicate is true.
         /// </summary>
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to merge the substreams back into a <see cref="Flow{TIn,TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TIn">The flow input element type.</typeparam>
         /// <typeparam name="TOut">The flow output element type distributed among substreams.</typeparam>
         /// <typeparam name="TMat">The flow materialized value type.</typeparam>
