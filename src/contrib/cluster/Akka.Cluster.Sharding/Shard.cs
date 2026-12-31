@@ -962,6 +962,10 @@ namespace Akka.Cluster.Sharding
         private readonly MessageBufferMap<EntityId> _messageBuffers = new();
 
         private IActorRef? _handOffStopper;
+
+        // everyone who asked for the hand-off, the HandOffStopper answers the first one
+        private ImmutableList<IActorRef> _handOffRequesters = ImmutableList<IActorRef>.Empty;
+
         private readonly ICancelable? _passivateIdleTask;
         private readonly Lease? _lease;
         private readonly TimeSpan _leaseRetryInterval = TimeSpan.FromSeconds(5); // won't be used
@@ -1677,11 +1681,17 @@ namespace Akka.Cluster.Sharding
                             _handOffStopMessage, entityHandOffTimeout),
                         "HandOffStopper"));
 
+                    _handOffRequesters = _handOffRequesters.Add(replyTo);
+
                     //During hand off we only care about watching for termination of the hand off stopper
                     Context.Become(message =>
                     {
                         switch (message)
                         {
+                            // requested again, after a timeout or by a new coordinator
+                            case HandOff ho when ho.Shard == _shardId:
+                                _handOffRequesters = _handOffRequesters.Add(Sender);
+                                return true;
                             // Another node may get the lease now, so don't wait for the entities to handle the stop message.
                             // The HandOffStopper answers as soon as they have stopped, and then the shard stops too.
                             case LeaseLost ll:
@@ -1708,7 +1718,11 @@ namespace Akka.Cluster.Sharding
         private void ReceiveTerminated(IActorRef @ref)
         {
             if (Equals(_handOffStopper, @ref))
+            {
+                foreach (var requester in _handOffRequesters.Skip(1))
+                    requester.Tell(new ShardStopped(_shardId));
                 Context.Stop(Self);
+            }
         }
 
         private void ReceiveEntityTerminated(IActorRef @ref)
@@ -2107,6 +2121,15 @@ namespace Akka.Cluster.Sharding
         private void ReceiveRememberEntityStoreCrashed(RememberEntityStoreCrashed msg)
         {
             throw new InvalidOperationException($"Remember entities store [{msg.Store}] crashed");
+        }
+
+        protected override void PreRestart(Exception reason, object message)
+        {
+            // The HandOffStopper stops as well, so the hand-off has to start over. The next incarnation has no active
+            // entities when it handles this, so it can answer and stop at once.
+            if (_handOffRequesters.Count > 0)
+                Self.Tell(new HandOff(_shardId), _handOffRequesters[_handOffRequesters.Count - 1]);
+            base.PreRestart(reason, message);
         }
 
         protected override void PostStop()

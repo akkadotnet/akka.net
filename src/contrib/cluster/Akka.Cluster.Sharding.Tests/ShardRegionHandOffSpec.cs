@@ -7,12 +7,15 @@
 
 #nullable enable
 using System;
+using System.Collections.Immutable;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Cluster.Tools.Singleton;
 using Akka.Configuration;
 using Akka.Coordination;
+using Akka.Pattern;
 using Akka.TestKit;
 using FluentAssertions;
 using Xunit;
@@ -45,11 +48,13 @@ namespace Akka.Cluster.Sharding.Tests
         /// </summary>
         private sealed class SlowStoppingEntity : ReceiveActor
         {
-            public SlowStoppingEntity(IActorRef stopProbe)
+            public SlowStoppingEntity(IActorRef stopProbe, bool failOnStop = false)
             {
                 Receive<string>(m => m == "hand-off-stop", _ =>
                 {
                     stopProbe.Tell("stopping");
+                    if (failOnStop)
+                        throw new InvalidOperationException("The entity failed to stop");
                 });
                 Receive<string>(m => m == "stop-now", _ => Context.Stop(Self));
                 Receive<string>(m => Sender.Tell("ack-" + m));
@@ -62,6 +67,27 @@ namespace Akka.Cluster.Sharding.Tests
                     released.Ready(TimeSpan.FromSeconds(10));
                 });
             }
+        }
+
+        /// <summary>
+        /// Allocates every shard to the first region and rebalances the shard once, when the test asks for it.
+        /// </summary>
+        private sealed class RebalanceOnDemandStrategy : IShardAllocationStrategy
+        {
+            private int _rebalanceRequested;
+
+            public void RequestRebalance() => Interlocked.Exchange(ref _rebalanceRequested, 1);
+
+            public Task<IActorRef> AllocateShard(IActorRef requester, string shardId,
+                IImmutableDictionary<IActorRef, IImmutableList<string>> currentShardAllocations)
+                => Task.FromResult(currentShardAllocations.Keys.First());
+
+            public Task<IImmutableSet<string>> Rebalance(
+                IImmutableDictionary<IActorRef, IImmutableList<string>> currentShardAllocations,
+                IImmutableSet<string> rebalanceInProgress)
+                => Task.FromResult<IImmutableSet<string>>(Interlocked.Exchange(ref _rebalanceRequested, 0) == 1
+                    ? ImmutableHashSet.Create(ShardRegionHandOffSpec.ShardId)
+                    : ImmutableHashSet<string>.Empty);
         }
 
         private static Config SpecConfig =>
@@ -95,7 +121,8 @@ namespace Akka.Cluster.Sharding.Tests
         /// </summary>
         private async Task<(IActorRef Region, IActorRef Entity)> StartRegionAsync(
             CancellationToken cancellationToken,
-            ClusterShardingSettings? settings = null)
+            ClusterShardingSettings? settings = null,
+            bool failOnStop = false)
         {
             var cluster = Cluster.Get(Sys);
             await cluster.JoinAsync(cluster.SelfAddress, cancellationToken);
@@ -103,7 +130,7 @@ namespace Akka.Cluster.Sharding.Tests
             var stopProbe = _stopProbe.Ref;
             var region = Sys.ActorOf(ShardRegion.Props(
                 "hand-off",
-                _ => Props.Create(() => new SlowStoppingEntity(stopProbe))
+                _ => Props.Create(() => new SlowStoppingEntity(stopProbe, failOnStop))
                     .WithDispatcher("akka.io.pinned-dispatcher"),
                 settings ?? ClusterShardingSettings.Create(Sys),
                 _coordinator.Ref.Path.ToStringWithoutAddress(),
@@ -129,9 +156,10 @@ namespace Akka.Cluster.Sharding.Tests
         /// </summary>
         private async Task<(IActorRef Region, IActorRef Entity)> StartRegionAndHandOffAsync(
             CancellationToken cancellationToken,
-            ClusterShardingSettings? settings = null)
+            ClusterShardingSettings? settings = null,
+            bool failOnStop = false)
         {
-            var (region, entity) = await StartRegionAsync(cancellationToken, settings);
+            var (region, entity) = await StartRegionAsync(cancellationToken, settings, failOnStop);
             region.Tell(new ShardCoordinator.BeginHandOff(ShardId), _worker.Ref);
             await _worker.ExpectMsgAsync<ShardCoordinator.BeginHandOffAck>(cancellationToken: cancellationToken);
             region.Tell(new ShardCoordinator.HandOff(ShardId), _worker.Ref);
@@ -178,6 +206,56 @@ namespace Akka.Cluster.Sharding.Tests
             await _client.ExpectMsgAsync("ack-second", TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
         }
 
+        [Fact(DisplayName = "Should_AskForTheShardHome_When_TheCoordinatorWasToldThatTheShardStopped")]
+        public async Task Should_AskForTheShardHome_When_TheCoordinatorWasToldThatTheShardStopped()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var (region, entity) = await StartRegionAndHandOffAsync(cancellationToken);
+            region.Tell(new ShardCoordinator.ShardHome(ShardId, region), _coordinator.Ref);
+            await AwaitRegionAsync(region, cancellationToken);
+
+            // the region reports the stopped shard, so the coordinator is free to allocate it to another region
+            entity.Tell("stop-now");
+            await _coordinator.FishForMessageAsync(m => m is ShardCoordinator.ShardStopped, TimeSpan.FromSeconds(5),
+                cancellationToken: cancellationToken);
+
+            var otherRegion = CreateTestProbe();
+            _coordinator.SetAutoPilot(new DelegateAutoPilot((sender, message) =>
+            {
+                if (message is ShardCoordinator.GetShardHome)
+                    sender.Tell(new ShardCoordinator.ShardHome(ShardId, otherRegion.Ref), _coordinator.Ref);
+                return AutoPilot.KeepRunning;
+            }));
+
+            region.Tell(new Envelope("e", "third"), _client.Ref);
+            var forwarded = await otherRegion.ExpectMsgAsync<Envelope>(TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+            forwarded.Message.Should().Be("third");
+        }
+
+        [Fact(DisplayName = "Should_NotStartTheShardAgain_When_HostShardArrivedWhileTheOldShardWasStopping")]
+        public async Task Should_NotStartTheShardAgain_When_HostShardArrivedWhileTheOldShardWasStopping()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var (region, entity) = await StartRegionAndHandOffAsync(cancellationToken);
+
+            // a new coordinator sends HostShard for every shard it knows about, also for one that is handing off
+            region.Tell(new ShardCoordinator.HostShard(ShardId), _coordinator.Ref);
+            await _coordinator.FishForMessageAsync(m => m is ShardCoordinator.ShardStarted, TimeSpan.FromSeconds(5),
+                cancellationToken: cancellationToken);
+            region.Tell(new Envelope("e", "second"), _client.Ref);
+
+            entity.Tell("stop-now");
+            await _coordinator.FishForMessageAsync(m => m is ShardCoordinator.ShardStopped, TimeSpan.FromSeconds(5),
+                cancellationToken: cancellationToken);
+            await _coordinator.FishForMessageAsync(m => m is ShardCoordinator.GetShardHome, TimeSpan.FromSeconds(5),
+                cancellationToken: cancellationToken);
+
+            var otherRegion = CreateTestProbe();
+            region.Tell(new ShardCoordinator.ShardHome(ShardId, otherRegion.Ref), _coordinator.Ref);
+            var forwarded = await otherRegion.ExpectMsgAsync<Envelope>(TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+            forwarded.Message.Should().Be("second");
+        }
+
         [Fact(DisplayName = "Should_KeepMessagesBuffered_When_TheStoppingShardReportsItsInitializationLate")]
         public async Task Should_KeepMessagesBuffered_When_TheStoppingShardReportsItsInitializationLate()
         {
@@ -194,6 +272,55 @@ namespace Akka.Cluster.Sharding.Tests
             var forwarded = await otherRegion.ExpectMsgAsync<Envelope>(TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
             forwarded.Message.Should().Be("second");
             entity.Tell("stop-now");
+        }
+
+        [Fact(DisplayName = "Should_NotStartTheShardAgain_When_ShardHomeWasSentBeforeTheShardStopped")]
+        public async Task Should_NotStartTheShardAgain_When_ShardHomeWasSentBeforeTheShardStopped()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var (region, entity) = await StartRegionAndHandOffAsync(cancellationToken);
+            region.Tell(new ShardCoordinator.ShardHome(ShardId, region), _coordinator.Ref);
+            region.Tell(new Envelope("e", "second"), _client.Ref);
+
+            entity.Tell("stop-now");
+            await _coordinator.FishForMessageAsync(m => m is ShardCoordinator.ShardStopped, TimeSpan.FromSeconds(5),
+                cancellationToken: cancellationToken);
+
+            // the coordinator answered an earlier request before it knew that the shard had stopped
+            region.Tell(new ShardCoordinator.ShardHome(ShardId, region), _coordinator.Ref);
+
+            // it may also have missed that, so the region reports it again
+            await _coordinator.FishForMessageAsync(m => m is ShardCoordinator.ShardStopped, TimeSpan.FromSeconds(5),
+                cancellationToken: cancellationToken);
+
+            var otherRegion = CreateTestProbe();
+            await EventFilter.Exception<IllegalStateException>().ExpectAsync(0, async () =>
+            {
+                region.Tell(new ShardCoordinator.ShardHome(ShardId, otherRegion.Ref), _coordinator.Ref);
+                var forwarded = await otherRegion.ExpectMsgAsync<Envelope>(TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+                forwarded.Message.Should().Be("second");
+            }, cancellationToken);
+        }
+
+        [Fact(DisplayName = "Should_StartTheShardAgain_When_TheCoordinatorKeepsNamingTheRegion")]
+        public async Task Should_StartTheShardAgain_When_TheCoordinatorKeepsNamingTheRegion()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var settings = ClusterShardingSettings.Create(Sys);
+            settings = settings.WithTuningParameters(settings.TuningParameters.WithShardStartTimeout(TimeSpan.FromSeconds(1)));
+            var (region, entity) = await StartRegionAndHandOffAsync(cancellationToken, settings);
+
+            // a coordinator of an older version, which ignores the ShardStopped of a region
+            _coordinator.SetAutoPilot(new DelegateAutoPilot((sender, message) =>
+            {
+                if (message is ShardCoordinator.GetShardHome)
+                    sender.Tell(new ShardCoordinator.ShardHome(ShardId, region), _coordinator.Ref);
+                return AutoPilot.KeepRunning;
+            }));
+            region.Tell(new Envelope("e", "second"), _client.Ref);
+            entity.Tell("stop-now");
+
+            await _client.ExpectMsgAsync("ack-second", TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
         }
 
         [Fact(DisplayName = "Should_AnswerEveryHandOff_When_ItWasRequestedAgainWhileTheShardWasStopping")]
@@ -270,5 +397,55 @@ namespace Akka.Cluster.Sharding.Tests
             await _worker.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
         }
 
+        [Fact(DisplayName = "Should_CompleteTheHandOff_When_TheShardRestartsWhileItIsStopping")]
+        public async Task Should_CompleteTheHandOff_When_TheShardRestartsWhileItIsStopping()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var settings = ClusterShardingSettings.Create(Sys)
+                .WithSupervisorStrategy(new OneForOneStrategy(_ => Directive.Escalate));
+            var (region, _) = await StartRegionAndHandOffAsync(cancellationToken, settings, failOnStop: true);
+            region.Tell(new Envelope("e", "second"), _client.Ref);
+
+            await _worker.ExpectMsgAsync<ShardCoordinator.ShardStopped>(TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+            await _coordinator.FishForMessageAsync(m => m is ShardCoordinator.ShardStopped, TimeSpan.FromSeconds(5),
+                cancellationToken: cancellationToken);
+
+            var otherRegion = CreateTestProbe();
+            region.Tell(new ShardCoordinator.ShardHome(ShardId, otherRegion.Ref), _coordinator.Ref);
+            var forwarded = await otherRegion.ExpectMsgAsync<Envelope>(TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+            forwarded.Message.Should().Be("second");
+        }
+
+        [Fact(DisplayName = "Should_DeliverMessage_When_TheEntityStopsAfterTheHandOffTimeout")]
+        public async Task Should_DeliverMessage_When_TheEntityStopsAfterTheHandOffTimeout()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var cluster = Cluster.Get(Sys);
+            await cluster.JoinAsync(cluster.SelfAddress, cancellationToken);
+
+            // the coordinator gives up on the hand-off after 200 ms, the entity is stopped forcefully after 1 second
+            var settings = ClusterShardingSettings.Create(Sys);
+            settings = settings.WithTuningParameters(settings.TuningParameters
+                .WithHandOffTimeout(TimeSpan.FromMilliseconds(200))
+                .WithRebalanceInterval(TimeSpan.FromMilliseconds(200)));
+            var strategy = new RebalanceOnDemandStrategy();
+            var stopProbe = _stopProbe.Ref;
+            var region = await ClusterSharding.Get(Sys).StartAsync(
+                "hand-off-timeout",
+                Props.Create(() => new SlowStoppingEntity(stopProbe, false)),
+                settings,
+                new MessageExtractor(),
+                strategy,
+                "hand-off-stop").WaitAsync(cancellationToken);
+
+            region.Tell(new Envelope("e", "first"), _client.Ref);
+            await _client.ExpectMsgAsync("ack-first", TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
+
+            strategy.RequestRebalance();
+            await _stopProbe.ExpectMsgAsync("stopping", TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+            region.Tell(new Envelope("e", "second"), _client.Ref);
+
+            await _client.ExpectMsgAsync("ack-second", TimeSpan.FromSeconds(10), cancellationToken: cancellationToken);
+        }
     }
 }
