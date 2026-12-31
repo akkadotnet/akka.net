@@ -673,6 +673,10 @@ public sealed partial class AkkaSerializerGenerator
         "Akka.Serialization.V2", DiagnosticSeverity.Error, isEnabledByDefault: true,
         customTags: [WellKnownDiagnosticTags.NotConfigurable]);
 
+    private static readonly DiagnosticDescriptor ShippedWireNameOutOfDate = new(
+        "AKKASG065", "Shipped wire baseline uses an old name", "Serializer '{0}' {1}",
+        "Akka.Serialization.V2", DiagnosticSeverity.Info, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor WireContractSnapshot = new(
         "AKKASG064", "Wire contract snapshot", "Wire contract available to the inspection tool",
         "Akka.Serialization.V2", DiagnosticSeverity.Hidden, isEnabledByDefault: true,

@@ -728,7 +728,7 @@ for the downstreams. Even for stages that do not complete or fail in this manner
 
 ## Extending Flow Combinators with Custom Operators
 
-The most general way of extending any `Source`, `Flow` or `SubFlow` (e.g. from `GroupBy`) is demonstrated above: create a graph of flow-shape like the `Filter` example given above and use the `.Via(...)` combinator to integrate it into your stream topology. This works with all `IFlow` sub-types, including the ports that you connect with the graph DSL.
+The most general way of extending any `Source`, `Flow` or `SubFlow` (e.g. from `GroupBy`) is demonstrated above: create a graph of flow-shape like the `Filter` example given above and use the `.Via(...)` combinator to integrate it into your stream topology. This works with all `IFlow` sub-types, including the ports that you connect with the graph DSL. On a `SubFlow`, use `.ViaSubFlow(...)` instead, because `.Via(...)` returns an `IFlow` that has to be cast before more operators can be added.
 
 Advanced .Net users may wonder whether it is possible to write extension methods that enrich `IFlow` to allow nicer syntax. The short answer is that .Net does not support this in a fully generic fashion, the problem is that it is impossible to abstract over the kind of stream that is being extended because Source, Flow and SubFlow differ in the number and kind of their type parameters.
 
@@ -755,4 +755,9 @@ var resultTask = Source.From(new [] {1,2,3,4,5})
     .RunAggregate(0, (sum, next) => sum + next, materializer);
 ```
 
-If you try to write this for `SubFlow`, though, you will run into the same issue as when trying to unify the two solutions above, only on a higher level (the type constructors needed for that unification would have rank two, meaning that some of their type arguments are type constructors themselves when trying to extend the solution shown in the linked sketch the author encountered such a density of compiler StackOverflowErrors and IDE failures that he gave up).
+To use the operator on substreams as well, add an extension method for `SubFlow`:
+
+```csharp
+public static SubFlow<TOut, TMat, TClosed> Filter<TOut, TMat, TClosed>(this SubFlow<TOut, TMat, TClosed> subFlow,
+    Predicate<TOut> predicate) => subFlow.ViaSubFlow(new Filter<TOut>(predicate));
+```

@@ -115,3 +115,19 @@ type InvalidTuple = { [<AkkaField(1)>] Value: int * WideEnum }
 type ProtocolEnvelope =
     { [<AkkaField(1)>] Payload: IProtocol }
     interface IProtocol
+
+type ISpaced = interface end
+
+[<AkkaSerializable>]
+type ``Odd Record`` = { [<AkkaField(1)>] Value: int }
+
+[<AkkaSerializable>]
+type ``Odd Union`` =
+    | ``Two Words`` of value: int
+    | Plain
+
+[<AkkaSerializable(Manifest = "spaced")>]
+type Spaced =
+    { [<AkkaField(1)>] Record: ``Odd Record``
+      [<AkkaField(2)>] Union: ``Odd Union`` }
+    interface ISpaced

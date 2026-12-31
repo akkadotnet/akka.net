@@ -171,7 +171,7 @@ namespace Akka.Streams.Tests.Dsl
 
                 var subscription = probe.ExpectSubscription();
                 subscription.Request(100);
-                probe.ExpectError().InnerException.Message.Should().Be("err1");
+                probe.ExpectError().Message.Should().Be("err1");
                 return Task.CompletedTask;
             }, Materializer);
         }

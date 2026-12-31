@@ -179,6 +179,19 @@ namespace Akka.Remote.Tests
             Assert.IsType<FutureActorRef<(string, IActorRef)>>(actorRef);
         }
 
+        [Fact(DisplayName = "Should_DeliverTheMessage_When_TheSenderIsIgnoreRef")]
+        public async Task Should_DeliverTheMessage_When_TheSenderIsIgnoreRef()
+        {
+            var receiver = CreateTestProbe(_remoteSystem);
+            var remoteRef = await Sys.ActorSelection(new RootActorPath(RARP.For(_remoteSystem).Provider.DefaultAddress) / receiver.Ref.Path.Elements)
+                .ResolveOne(DefaultTimeout);
+
+            remoteRef.Tell("no reply needed", Sys.IgnoreRef);
+
+            await receiver.ExpectMsgAsync("no reply needed");
+            Assert.Same(_remoteSystem.IgnoreRef, receiver.LastSender);
+        }
+
         [LocalFact(SkipLocal = "Racy in AzDo CI/CD")]
         public async Task Ask_does_not_deadlock()
         {

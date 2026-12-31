@@ -38,14 +38,14 @@ public sealed partial class AkkaSerializerGenerator
 
     private static bool IsFSharpMapping(AttributeData attribute)
         => attribute.AttributeClass is { Name: "CompilationMappingAttribute" } type
-            && type.ContainingAssembly.Name == "FSharp.Core"
+            && type.ContainingAssembly?.Name == "FSharp.Core"
             && type.ContainingNamespace.ToDisplayString() == "Microsoft.FSharp.Core"
             && attribute.ConstructorArguments.Length > 0;
 
     private static TypeMapping? TryMapBuiltInType(INamedTypeSymbol type, KnownTypes knownTypes)
     {
         var definition = type.OriginalDefinition;
-        if (definition.ContainingAssembly.Name == "FSharp.Core"
+        if (definition.ContainingAssembly?.Name == "FSharp.Core"
             && definition.ContainingNamespace.ToDisplayString() == "Microsoft.FSharp.Core")
         {
             switch (definition.MetadataName)
@@ -53,9 +53,11 @@ public sealed partial class AkkaSerializerGenerator
                 case "Unit":
                     return new TypeMapping(FieldKind.FSharpUnit);
                 case "FSharpOption`1":
-                    return new TypeMapping(FieldKind.FSharpOption,
-                        declaredTypeName: GetAnnotatedTypeName(type),
-                        typeArguments: ImmutableArray.Create(MapCollectionElement(type.TypeArguments[0], knownTypes)));
+                    return new TypeMapping(FieldKind.FSharpOption)
+                    {
+                        DeclaredTypeName = GetAnnotatedTypeName(type),
+                        TypeArguments = ImmutableArray.Create(MapCollectionElement(type.TypeArguments[0], knownTypes))
+                    };
                 case "FSharpValueOption`1":
                 case "FSharpResult`2":
                     // These have the same Tag, compiled case factories and field mappings as
@@ -64,8 +66,12 @@ public sealed partial class AkkaSerializerGenerator
                     var key = new TypeKey(identity.MetadataName, identity.TypeArguments, type.ToDisplayString(FSharpUnionTypeFormat));
                     var schema = ExtractFSharpUnion(type, key, string.Empty, knownTypes,
                         string.Empty, ImmutableArray<FormatterInfo>.Empty);
-                    return new TypeMapping(FieldKind.Object, key, isValueType: true,
-                        isGenericConstruction: true, embeddedSchema: schema);
+                    return new TypeMapping(FieldKind.Object, key)
+                    {
+                        IsValueType = true,
+                        IsGenericConstruction = true,
+                        EmbeddedSchema = schema
+                    };
             }
         }
 
@@ -77,10 +83,11 @@ public sealed partial class AkkaSerializerGenerator
                 || rest.Name != tuple.Name || !IsSystemTuple(rest, knownTypes)))
                 return new TypeMapping(FieldKind.Unsupported);
 
-            return new TypeMapping(FieldKind.Tuple, isValueType: tuple.IsValueType,
-                declaredTypeName: GetAnnotatedTypeName(tuple),
-                typeArguments: tuple.TypeArguments.Select(argument => MapCollectionElement(argument, knownTypes)).ToImmutableArray())
+            return new TypeMapping(FieldKind.Tuple)
             {
+                IsValueType = tuple.IsValueType,
+                DeclaredTypeName = GetAnnotatedTypeName(tuple),
+                TypeArguments = tuple.TypeArguments.Select(argument => MapCollectionElement(argument, knownTypes)).ToImmutableArray(),
                 TupleNames = type.IsTupleType && type.TupleElements.Any(element => element.IsExplicitlyNamedTupleElement)
                     ? "(" + string.Join(",", type.TupleElements.Select(element => element.Name)) + ")" : string.Empty
             };
@@ -152,15 +159,35 @@ public sealed partial class AkkaSerializerGenerator
         {
             var unionMembers = cases.Select(c => new UnionMemberInfo(c.Key, c.IsValueType, isSupported: true,
                 isSealed: true, isAbstract: false, foreignAssemblyName: string.Empty)).ToImmutableArray();
-            members = ImmutableArray.Create(new FieldInfo(0, string.Empty, key.DisplayName,
-                new TypeMapping(FieldKind.Union, key, isValueType: symbol.IsValueType), false, unionMembers: unionMembers));
+            members = ImmutableArray.Create(new FieldInfo
+            {
+                Index = 0,
+                Name = string.Empty,
+                TypeFullName = key.DisplayName,
+                Mapping = new TypeMapping(FieldKind.Union, key) { IsValueType = symbol.IsValueType },
+                IsNullable = false,
+                UnionMembers = unionMembers
+            });
         }
 
-        return new MessageInfo(symbol.Name, key, manifest, members, GetProtocolNames(symbol), allowEmpty: true,
-            invalidFields: ImmutableArray<InvalidFieldInfo>.Empty, constructionPlan: construction,
-            definitionFullName: definitionFullName, isSealed: true, isValueType: symbol.IsValueType,
-            foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes), inaccessibleReason: DescribeInaccessibleDeclaration(symbol),
-            formatters: formatters, fSharpCases: cases.ToImmutable());
+        return new MessageInfo
+        {
+            SimpleName = symbol.Name,
+            Key = key,
+            Manifest = manifest,
+            Fields = members,
+            Protocols = GetProtocolNames(symbol),
+            AllowEmpty = true,
+            InvalidFields = ImmutableArray<InvalidFieldInfo>.Empty,
+            ConstructionPlan = construction,
+            DefinitionFullName = definitionFullName,
+            IsSealed = true,
+            IsValueType = symbol.IsValueType,
+            ForeignAssemblyName = GetForeignAssemblyName(symbol, knownTypes),
+            InaccessibleReason = DescribeInaccessibleDeclaration(symbol),
+            Formatters = formatters,
+            FSharpCases = cases.ToImmutable()
+        };
     }
 
     private static string? ExtractFSharpCases(
@@ -226,10 +253,22 @@ public sealed partial class AkkaSerializerGenerator
             var caseKey = new TypeKey(receiverKey.MetadataName + "|" + caseName, key.TypeArguments, receiverKey.DisplayName);
             var plan = new ConstructionPlan(arguments.ToImmutable(), ImmutableArray<string>.Empty,
                 ImmutableArray<string>.Empty, ImmutableArray<string>.Empty);
-            cases.Add(new MessageInfo(caseName, caseKey, caseName, fields.ToImmutable(), ImmutableArray<string>.Empty,
-                allowEmpty: true, invalidFields: ImmutableArray<InvalidFieldInfo>.Empty, constructionPlan: plan,
-                isSealed: true, isValueType: symbol.IsValueType, foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
-                formatters: formatters, fSharpCase: new FSharpCaseInfo(tag, key.DisplayName, property?.Name ?? factory.Name, property != null)));
+            cases.Add(new MessageInfo
+            {
+                SimpleName = caseName,
+                Key = caseKey,
+                Manifest = caseName,
+                Fields = fields.ToImmutable(),
+                Protocols = ImmutableArray<string>.Empty,
+                AllowEmpty = true,
+                InvalidFields = ImmutableArray<InvalidFieldInfo>.Empty,
+                ConstructionPlan = plan,
+                IsSealed = true,
+                IsValueType = symbol.IsValueType,
+                ForeignAssemblyName = GetForeignAssemblyName(symbol, knownTypes),
+                Formatters = formatters,
+                FSharpCase = new FSharpCaseInfo(tag, key.DisplayName, property?.Name ?? factory.Name, property != null)
+            });
         }
 
         return cases.Count == 0 ? "F# unions require public case factories or static case properties" : null;

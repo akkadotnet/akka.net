@@ -123,28 +123,31 @@ public sealed partial class AkkaSerializerGenerator
         var (closedGenericRegistrations, closedGenericSchemas, prefixExpansions, explicitManifestsByTarget) =
             ExtractClosedGenericRegistrations(symbol, compilation, knownTypes, protocolType, formatters, cancellationToken, locationEntries);
 
-        return new SerializerInfo(
-            GetNamespace(symbol),
-            symbol.Name,
-            serializerKey,
-            GetFullyQualifiedTypeName(symbol),
-            name ?? string.Empty,
-            serializerId,
-            protocolTypeKey,
-            protocolTypeIsInterface,
-            symbol.DeclaredAccessibility,
-            formatters,
-            closedGenericRegistrations,
-            closedGenericSchemas,
-            IsPartial(symbol),
-            symbol.IsGenericType,
-            DerivesFromAkkaSerializerBase(symbol, compilation),
-            compilationAssemblyName: compilation.AssemblyName ?? string.Empty,
-            prefixExpansions: prefixExpansions,
-            explicitManifestsByTarget: explicitManifestsByTarget,
-            canGenerateUtf8Deserialize: CanGenerateUtf8Deserialize(symbol, compilation),
-            detailsDeclaration: GetSerializerDetailsDeclaration(symbol, knownTypes, serializerKey, locationEntries),
-            ordinalStringCollectionWriters: ExtractOrdinalStringCollectionWriters(symbol, compilation));
+        return new SerializerInfo
+        {
+            Namespace = GetNamespace(symbol),
+            ClassName = symbol.Name,
+            Key = serializerKey,
+            FullyQualifiedName = GetFullyQualifiedTypeName(symbol),
+            Name = name ?? string.Empty,
+            SerializerId = serializerId,
+            ProtocolTypeKey = protocolTypeKey,
+            ProtocolTypeIsInterface = protocolTypeIsInterface,
+            DeclaredAccessibility = symbol.DeclaredAccessibility,
+            Formatters = formatters,
+            ClosedGenericRegistrations = closedGenericRegistrations,
+            ClosedGenericSchemas = closedGenericSchemas,
+            IsPartial = IsPartial(symbol),
+            IsGeneric = symbol.IsGenericType,
+            IsNested = symbol.ContainingType != null,
+            DerivesFromAkkaSerializerBase = DerivesFromAkkaSerializerBase(symbol, compilation),
+            CompilationAssemblyName = compilation.AssemblyName ?? string.Empty,
+            PrefixExpansions = prefixExpansions,
+            ExplicitManifestsByTarget = explicitManifestsByTarget,
+            CanGenerateUtf8Deserialize = CanGenerateUtf8Deserialize(symbol, compilation),
+            DetailsDeclaration = GetSerializerDetailsDeclaration(symbol, knownTypes, serializerKey, locationEntries),
+            OrdinalStringCollectionWriters = ExtractOrdinalStringCollectionWriters(symbol, compilation)
+        };
     }
 
     private static ImmutableArray<TypeKey> ExtractOrdinalStringCollectionWriters(INamedTypeSymbol serializer, Compilation compilation)
@@ -268,6 +271,12 @@ public sealed partial class AkkaSerializerGenerator
         return false;
     }
 
+    private readonly record struct ClosedGenericExtraction(
+        ImmutableArray<ClosedGenericRegistrationInfo> Registrations,
+        ImmutableArray<MessageInfo> Schemas,
+        ImmutableArray<PrefixExpansionSpec> PrefixExpansions,
+        ImmutableArray<ExplicitTargetManifest> ExplicitManifestsByTarget);
+
     /// <summary>
     /// Extracts <c>[AkkaSerializerIncludes&lt;T&gt;]</c> registrations from the serializer class, as light
     /// specs (see <see cref="ClosedGenericRegistrationInfo"/>) plus the full schema for every VALID
@@ -294,7 +303,7 @@ public sealed partial class AkkaSerializerGenerator
     /// <see cref="BuildPrefixExpansionSpec"/>.
     /// </para>
     /// </summary>
-    private static (ImmutableArray<ClosedGenericRegistrationInfo> Registrations, ImmutableArray<MessageInfo> Schemas, ImmutableArray<PrefixExpansionSpec> PrefixExpansions, ImmutableArray<ExplicitTargetManifest> ExplicitManifestsByTarget) ExtractClosedGenericRegistrations(
+    private static ClosedGenericExtraction ExtractClosedGenericRegistrations(
         INamedTypeSymbol symbol,
         Compilation compilation,
         KnownTypes knownTypes,
@@ -304,13 +313,13 @@ public sealed partial class AkkaSerializerGenerator
         ImmutableArray<LocationEntry>.Builder? locationEntries = null)
     {
         if (knownTypes.GenericSerializableAttribute == null)
-            return (ImmutableArray<ClosedGenericRegistrationInfo>.Empty, ImmutableArray<MessageInfo>.Empty, ImmutableArray<PrefixExpansionSpec>.Empty, ImmutableArray<ExplicitTargetManifest>.Empty);
+            return new(ImmutableArray<ClosedGenericRegistrationInfo>.Empty, ImmutableArray<MessageInfo>.Empty, ImmutableArray<PrefixExpansionSpec>.Empty, ImmutableArray<ExplicitTargetManifest>.Empty);
 
         var attributes = symbol.GetAttributes()
             .Where(attr => attr.AttributeClass is { IsGenericType: true } ac && SymbolEqualityComparer.Default.Equals(ac.OriginalDefinition, knownTypes.GenericSerializableAttribute))
             .ToImmutableArray();
         if (attributes.IsEmpty)
-            return (ImmutableArray<ClosedGenericRegistrationInfo>.Empty, ImmutableArray<MessageInfo>.Empty, ImmutableArray<PrefixExpansionSpec>.Empty, ImmutableArray<ExplicitTargetManifest>.Empty);
+            return new(ImmutableArray<ClosedGenericRegistrationInfo>.Empty, ImmutableArray<MessageInfo>.Empty, ImmutableArray<PrefixExpansionSpec>.Empty, ImmutableArray<ExplicitTargetManifest>.Empty);
 
         // First pass: every EXPLICITLY registered target's own manifest, keyed by TypeKey --
         // Decision 18's nested-construction case ("G<H<M>>" needs H<M> registered separately") looks
@@ -441,7 +450,7 @@ public sealed partial class AkkaSerializerGenerator
                 registrationsBuilder, schemasBuilder, prefixExpansionsBuilder);
         }
 
-        return (registrationsBuilder.ToImmutable(), schemasBuilder.ToImmutable(), prefixExpansionsBuilder.ToImmutable(), explicitManifestsBuilder.ToImmutable());
+        return new(registrationsBuilder.ToImmutable(), schemasBuilder.ToImmutable(), prefixExpansionsBuilder.ToImmutable(), explicitManifestsBuilder.ToImmutable());
     }
 
     private static FormatterInfo? FindSupportedFormatter(ImmutableArray<FormatterInfo> formatters, TypeKey target)
@@ -464,25 +473,27 @@ public sealed partial class AkkaSerializerGenerator
     private static MessageInfo CreateFormatterBackedMessage(
         INamedTypeSymbol target, TypeKey key, string manifest, FormatterInfo formatter, KnownTypes knownTypes, Compilation compilation)
     {
-        return new MessageInfo(
-            target.Name,
-            key,
-            manifest,
-            ImmutableArray<FieldInfo>.Empty,
-            GetProtocolNames(target),
-            allowEmpty: true,
-            invalidFields: ImmutableArray<InvalidFieldInfo>.Empty,
-            constructionPlan: ConstructionPlan.Empty,
-            isGenericDefinition: false,
-            definitionFullName: string.Empty,
-            isSealed: target.IsSealed || target.TypeKind == TypeKind.Struct,
-            isAbstract: target.IsAbstract,
-            isValueType: target.IsValueType,
-            foreignAssemblyName: GetForeignAssemblyName(target, knownTypes),
-            baseTypeNames: GetBaseTypeNames(target),
-            inaccessibleReason: DescribeInaccessibleDeclaration(target),
-            backingFormatter: formatter,
-            witnessBaseTypes: GetWitnessBaseTypes(target, compilation));
+        return new MessageInfo
+        {
+            SimpleName = target.Name,
+            Key = key,
+            Manifest = manifest,
+            Fields = ImmutableArray<FieldInfo>.Empty,
+            Protocols = GetProtocolNames(target),
+            AllowEmpty = true,
+            InvalidFields = ImmutableArray<InvalidFieldInfo>.Empty,
+            ConstructionPlan = ConstructionPlan.Empty,
+            IsGenericDefinition = false,
+            DefinitionFullName = string.Empty,
+            IsSealed = target.IsSealed || target.TypeKind == TypeKind.Struct,
+            IsAbstract = target.IsAbstract,
+            IsValueType = target.IsValueType,
+            ForeignAssemblyName = GetForeignAssemblyName(target, knownTypes),
+            BaseTypeNames = GetBaseTypeNames(target),
+            InaccessibleReason = DescribeInaccessibleDeclaration(target),
+            BackingFormatter = formatter,
+            WitnessBaseTypes = GetWitnessBaseTypes(target, compilation)
+        };
     }
 
     private static string? ReadStringNamedArgument(AttributeData attribute, string name)
@@ -718,17 +729,19 @@ public sealed partial class AkkaSerializerGenerator
 
                 var formatterNamedType = formatter as INamedTypeSymbol;
                 formatters ??= ImmutableArray.CreateBuilder<FormatterInfo>();
-                formatters.Add(new FormatterInfo(
-                    targetKey,
-                    target.IsValueType,
-                    TypeKey.FromFormatterSymbol(formatter),
-                    formatterNamedType?.IsAbstract ?? false,
-                    formatterNamedType != null
+                formatters.Add(new FormatterInfo
+                {
+                    TargetTypeKey = targetKey,
+                    IsTargetValueType = target.IsValueType,
+                    FormatterTypeKey = TypeKey.FromFormatterSymbol(formatter),
+                    IsAbstract = formatterNamedType?.IsAbstract ?? false,
+                    CtorKind = formatterNamedType != null
                         ? GetFormatterCtorKind(formatterNamedType, extendedActorSystemType, isMessageDefault ? null : symbol)
                         : FormatterCtorKind.None,
-                    IsFormatterTarget(target),
-                    IsFormatterTypeNameable(formatter, compilation, within) && IsFormatterTypeNameable(target, compilation, within),
-                    isMessageDefault));
+                    IsTargetSupported = IsFormatterTarget(target),
+                    IsAccessible = IsFormatterTypeNameable(formatter, compilation, within) && IsFormatterTypeNameable(target, compilation, within),
+                    IsMessageDefault = isMessageDefault
+                });
             }
         }
 
@@ -804,15 +817,17 @@ public sealed partial class AkkaSerializerGenerator
 
             var formatter = formatterDefinition.Construct(named.TypeArguments[0]);
             builtIn ??= ImmutableArray.CreateBuilder<FormatterInfo>();
-            builtIn.Add(new FormatterInfo(
-                targetKey,
-                isTargetValueType: false,
-                TypeKey.FromFormatterSymbol(formatter),
-                formatter.IsAbstract,
-                GetFormatterCtorKind(formatter, knownTypes.ExtendedActorSystem),
-                isTargetSupported: true,
-                IsFormatterTypeNameable(formatter, compilation, compilation.Assembly) && IsFormatterTypeNameable(named, compilation, compilation.Assembly),
-                isMessageDefault: true));
+            builtIn.Add(new FormatterInfo
+            {
+                TargetTypeKey = targetKey,
+                IsTargetValueType = false,
+                FormatterTypeKey = TypeKey.FromFormatterSymbol(formatter),
+                IsAbstract = formatter.IsAbstract,
+                CtorKind = GetFormatterCtorKind(formatter, knownTypes.ExtendedActorSystem),
+                IsTargetSupported = true,
+                IsAccessible = IsFormatterTypeNameable(formatter, compilation, compilation.Assembly) && IsFormatterTypeNameable(named, compilation, compilation.Assembly),
+                IsMessageDefault = true
+            });
             return;
         }
 
@@ -911,17 +926,19 @@ public sealed partial class AkkaSerializerGenerator
         if (symbol.IsGenericType)
         {
             var definitionKey = BuildGenericDefinitionKey(symbol);
-            var definitionInfo = new MessageInfo(
-                symbol.Name,
-                definitionKey,
-                manifest,
-                ImmutableArray<FieldInfo>.Empty,
-                GetProtocolNames(symbol),
-                allowEmpty: true,
-                isGenericDefinition: true,
-                definitionFullName: GetFullyQualifiedTypeName(symbol),
-                invalidFields: ImmutableArray<InvalidFieldInfo>.Empty,
-                constructionPlan: ConstructionPlan.Empty);
+            var definitionInfo = new MessageInfo
+            {
+                SimpleName = symbol.Name,
+                Key = definitionKey,
+                Manifest = manifest,
+                Fields = ImmutableArray<FieldInfo>.Empty,
+                Protocols = GetProtocolNames(symbol),
+                AllowEmpty = true,
+                IsGenericDefinition = true,
+                DefinitionFullName = GetFullyQualifiedTypeName(symbol),
+                InvalidFields = ImmutableArray<InvalidFieldInfo>.Empty,
+                ConstructionPlan = ConstructionPlan.Empty
+            };
 
             var declarationLocations = ImmutableArray.CreateBuilder<LocationEntry>();
             AddLocationEntry(declarationLocations, new LocationKey(definitionKey, string.Empty), FirstLocationOrNull(symbol.Locations));
@@ -1385,17 +1402,19 @@ public sealed partial class AkkaSerializerGenerator
 
         if (type.IsGenericType)
         {
-            return new MessageInfo(
-                type.Name,
-                BuildGenericDefinitionKey(type),
-                manifest,
-                ImmutableArray<FieldInfo>.Empty,
-                GetProtocolNames(type),
-                allowEmpty: true,
-                isGenericDefinition: true,
-                definitionFullName: GetFullyQualifiedTypeName(type),
-                invalidFields: ImmutableArray<InvalidFieldInfo>.Empty,
-                constructionPlan: ConstructionPlan.Empty);
+            return new MessageInfo
+            {
+                SimpleName = type.Name,
+                Key = BuildGenericDefinitionKey(type),
+                Manifest = manifest,
+                Fields = ImmutableArray<FieldInfo>.Empty,
+                Protocols = GetProtocolNames(type),
+                AllowEmpty = true,
+                IsGenericDefinition = true,
+                DefinitionFullName = GetFullyQualifiedTypeName(type),
+                InvalidFields = ImmutableArray<InvalidFieldInfo>.Empty,
+                ConstructionPlan = ConstructionPlan.Empty
+            };
         }
 
         return ExtractMessageCore(type, TypeKey.FromSymbol(type), manifest, allowEmpty, knownTypes, compilation, definitionFullName: string.Empty);
@@ -1427,15 +1446,33 @@ public sealed partial class AkkaSerializerGenerator
 
         if (IsDeclaredAsUnion(symbol))
         {
-            var unionField = new FieldInfo(0, string.Empty, key.DisplayName ?? string.Empty,
-                new TypeMapping(FieldKind.Union, key, isValueType: true), false,
-                unionMembers: ExtractCSharpUnionCases(symbol, knownTypes));
-            return new MessageInfo(symbol.Name, key, manifest, ImmutableArray.Create(unionField),
-                GetProtocolNames(symbol), allowEmpty: true, invalidFields: ImmutableArray<InvalidFieldInfo>.Empty,
-                constructionPlan: ConstructionPlan.Empty, definitionFullName: definitionFullName,
-                isSealed: true, isValueType: true, foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
-                inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
-                witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation));
+            var unionField = new FieldInfo
+            {
+                Index = 0,
+                Name = string.Empty,
+                TypeFullName = key.DisplayName ?? string.Empty,
+                Mapping = new TypeMapping(FieldKind.Union, key) { IsValueType = true },
+                IsNullable = false,
+                UnionMembers = ExtractCSharpUnionCases(symbol, knownTypes)
+            };
+            return new MessageInfo
+            {
+                SimpleName = symbol.Name,
+                Key = key,
+                Manifest = manifest,
+                Fields = ImmutableArray.Create(unionField),
+                Protocols = GetProtocolNames(symbol),
+                AllowEmpty = true,
+                InvalidFields = ImmutableArray<InvalidFieldInfo>.Empty,
+                ConstructionPlan = ConstructionPlan.Empty,
+                DefinitionFullName = definitionFullName,
+                IsSealed = true,
+                IsValueType = true,
+                ForeignAssemblyName = GetForeignAssemblyName(symbol, knownTypes),
+                InaccessibleReason = DescribeInaccessibleDeclaration(symbol),
+                Formatters = formatters,
+                WitnessBaseTypes = GetWitnessBaseTypes(symbol, compilation)
+            };
         }
 
         var fields = new List<FieldInfo>();
@@ -1501,24 +1538,27 @@ public sealed partial class AkkaSerializerGenerator
         var constructionPlan = SelectConstructor(symbol, fields, fieldSymbols, compilation);
         formatters = AddBuiltInStreamRefFormatters(formatters, fieldSymbols, knownTypes, compilation);
 
-        return new MessageInfo(
-            symbol.Name,
-            key,
-            manifest,
-            fields.OrderBy(f => f.Index).ToImmutableArray(),
-            GetProtocolNames(symbol),
-            allowEmpty,
-            invalidFields: invalidFields.ToImmutable(),
-            constructionPlan: constructionPlan,
-            isGenericDefinition: false,
-            definitionFullName: definitionFullName,
-            isSealed: symbol.IsSealed || symbol.TypeKind == TypeKind.Struct,
-            isAbstract: symbol.IsAbstract,
-            isValueType: symbol.IsValueType,
-            foreignAssemblyName: GetForeignAssemblyName(symbol, knownTypes),
-            baseTypeNames: GetBaseTypeNames(symbol),
-            inaccessibleReason: DescribeInaccessibleDeclaration(symbol), formatters: formatters,
-            witnessBaseTypes: GetWitnessBaseTypes(symbol, compilation));
+        return new MessageInfo
+        {
+            SimpleName = symbol.Name,
+            Key = key,
+            Manifest = manifest,
+            Fields = fields.OrderBy(f => f.Index).ToImmutableArray(),
+            Protocols = GetProtocolNames(symbol),
+            AllowEmpty = allowEmpty,
+            InvalidFields = invalidFields.ToImmutable(),
+            ConstructionPlan = constructionPlan,
+            IsGenericDefinition = false,
+            DefinitionFullName = definitionFullName,
+            IsSealed = symbol.IsSealed || symbol.TypeKind == TypeKind.Struct,
+            IsAbstract = symbol.IsAbstract,
+            IsValueType = symbol.IsValueType,
+            ForeignAssemblyName = GetForeignAssemblyName(symbol, knownTypes),
+            BaseTypeNames = GetBaseTypeNames(symbol),
+            InaccessibleReason = DescribeInaccessibleDeclaration(symbol),
+            Formatters = formatters,
+            WitnessBaseTypes = GetWitnessBaseTypes(symbol, compilation)
+        };
     }
 
     private static ImmutableArray<string> GetWitnessBaseTypes(INamedTypeSymbol symbol, Compilation compilation)
@@ -1538,8 +1578,10 @@ public sealed partial class AkkaSerializerGenerator
             if (baseType.IsAbstract && IsLocal(baseType))
                 yield return baseType;
 
+        // Roslyn can report an unresolved type as belonging to this assembly, but generated code can't name it.
         bool IsLocal(INamedTypeSymbol type)
-            => SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, symbol.ContainingAssembly)
+            => type.TypeKind != TypeKind.Error
+                && SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, symbol.ContainingAssembly)
                 && compilation.IsSymbolAccessibleWithin(type, compilation.Assembly);
     }
 
@@ -1578,13 +1620,19 @@ public sealed partial class AkkaSerializerGenerator
         else if (TryGetCSharpUnionType(fieldType, knownTypes) is { } csharpUnionType)
         {
             unionMembers = ExtractCSharpUnionCases(csharpUnionType, knownTypes);
-            mapping = WithFormatterTarget(new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(csharpUnionType), isValueType: true), csharpUnionType);
+            mapping = WithFormatterTarget(new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(csharpUnionType))
+            {
+                IsValueType = true
+            }, csharpUnionType);
         }
         else
         {
             mapping = MapType(fieldType, knownTypes);
             if (fieldType is INamedTypeSymbol namedFieldType && IsInferredUnionBase(namedFieldType, mapping, knownTypes))
-                mapping = new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedFieldType), formatterTarget: mapping.FormatterTarget);
+                mapping = new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedFieldType))
+                {
+                    FormatterTarget = mapping.FormatterTarget
+                };
 
             // A union or included generic is named by its unannotated identity (GetMappedTypeName); keep
             // the annotated text so the call sites can bridge to it.
@@ -1599,22 +1647,24 @@ public sealed partial class AkkaSerializerGenerator
             ? TypeKey.FromFormatterSymbol(optionNamed, includeDisplayName: false)
             : default;
 
-        return new FieldInfo(
-            index,
-            member.Name,
-            GetMappedTypeName(fieldType, mapping),
-            mapping,
-            isNullable,
-            unionMembers: unionMembers,
-            optionTypeFullName: optionInner != null ? GetOptionTypeName(memberType) : string.Empty,
-            rejectsNull: optionInner == null
+        return new FieldInfo
+        {
+            Index = index,
+            Name = member.Name,
+            TypeFullName = GetMappedTypeName(fieldType, mapping),
+            Mapping = mapping,
+            IsNullable = isNullable,
+            UnionMembers = unionMembers,
+            OptionTypeFullName = optionInner != null ? GetOptionTypeName(memberType) : string.Empty,
+            RejectsNull = optionInner == null
                 && memberType.IsReferenceType
                 && memberType.TypeKind != TypeKind.TypeParameter
                 // A closed generic's substituted member (Wrapper<string>.Payload) is declared as T, whose
                 // nullability the closing cannot express, so it is exempt like the open definition.
                 && GetMemberType(member.OriginalDefinition).TypeKind != TypeKind.TypeParameter
                 && GetMemberNullableAnnotation(member) == NullableAnnotation.NotAnnotated,
-            optionFormatterTarget: optionFormatterTarget);
+            OptionFormatterTarget = optionFormatterTarget
+        };
     }
 
     /// <summary>
@@ -2184,10 +2234,10 @@ public sealed partial class AkkaSerializerGenerator
             var underlyingType = enumType.EnumUnderlyingType;
             if (underlyingType != null && !IsEnumUnderlyingTypeSupported(underlyingType.SpecialType))
             {
-                return new TypeMapping(
-                    FieldKind.UnsupportedEnumUnderlyingType,
-                    TypeKey.FromSymbol(enumType),
-                    enumUnderlyingTypeName: underlyingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+                return new TypeMapping(FieldKind.UnsupportedEnumUnderlyingType, TypeKey.FromSymbol(enumType))
+                {
+                    EnumUnderlyingTypeName = underlyingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)
+                };
             }
 
             return new TypeMapping(FieldKind.Enum, TypeKey.FromSymbol(enumType));
@@ -2203,12 +2253,12 @@ public sealed partial class AkkaSerializerGenerator
         // [AkkaSerializerIncludes<T>] message -- or, if unregistered, fails AKKASG023 instead of silently
         // dropping its type arguments.
         if (type is INamedTypeSymbol namedType && namedType.OriginalDefinition.GetAttributes().Any(attr => SymbolEqualityComparer.Default.Equals(attr.AttributeClass, knownTypes.SerializableAttribute)))
-            return new TypeMapping(
-                FieldKind.Object,
-                TypeKey.FromSymbol(namedType),
-                namedType.IsValueType,
-                foreignAssemblyName: GetForeignAssemblyName(namedType, knownTypes),
-                isGenericConstruction: namedType.IsGenericType);
+            return new TypeMapping(FieldKind.Object, TypeKey.FromSymbol(namedType))
+            {
+                IsValueType = namedType.IsValueType,
+                ForeignAssemblyName = GetForeignAssemblyName(namedType, knownTypes),
+                IsGenericConstruction = namedType.IsGenericType
+            };
 
         var mapping = type.SpecialType switch
         {
@@ -2244,7 +2294,10 @@ public sealed partial class AkkaSerializerGenerator
             return collectionMapping;
 
         if (type is INamedTypeSymbol { IsGenericType: false, TypeKind: TypeKind.Class or TypeKind.Struct } missingNestedType)
-            return new TypeMapping(FieldKind.MissingSerializableDefinition, TypeKey.FromSymbol(missingNestedType), foreignAssemblyName: GetForeignAssemblyName(missingNestedType, knownTypes));
+            return new TypeMapping(FieldKind.MissingSerializableDefinition, TypeKey.FromSymbol(missingNestedType))
+            {
+                ForeignAssemblyName = GetForeignAssemblyName(missingNestedType, knownTypes)
+            };
 
         // An interface, abstract class, or type parameter: a property typed this way becomes a
         // union (IsInferredUnionBase), so this flag only survives into AKKASG003 for a collection
@@ -2252,7 +2305,7 @@ public sealed partial class AkkaSerializerGenerator
         // authors at the union rule and at object instead of leaving them to guess.
         var suggestsEnvelopeOrUnion = type.TypeKind == TypeKind.TypeParameter
             || (type is INamedTypeSymbol { IsAbstract: true } && type.TypeKind is TypeKind.Interface or TypeKind.Class);
-        return suggestsEnvelopeOrUnion ? new TypeMapping(FieldKind.Unsupported, suggestsEnvelopeOrUnion: true) : mapping;
+        return suggestsEnvelopeOrUnion ? new TypeMapping(FieldKind.Unsupported) { SuggestsEnvelopeOrUnion = true } : mapping;
     }
 
     private static string GetForeignAssemblyName(ISymbol symbol, KnownTypes knownTypes)
@@ -2289,7 +2342,7 @@ public sealed partial class AkkaSerializerGenerator
         if (type is IArrayTypeSymbol { Rank: 1 } arrayType && arrayType.ElementType.SpecialType != SpecialType.System_Byte)
         {
             var element = MapCollectionElement(arrayType.ElementType, knownTypes);
-            return new TypeMapping(FieldKind.Array, typeArguments: ImmutableArray.Create(element));
+            return new TypeMapping(FieldKind.Array) { TypeArguments = ImmutableArray.Create(element) };
         }
 
         if (type is not INamedTypeSymbol { IsGenericType: true } namedType)
@@ -2297,7 +2350,7 @@ public sealed partial class AkkaSerializerGenerator
 
         var definition = namedType.OriginalDefinition;
 
-        if (definition.ContainingAssembly.Name == "FSharp.Core"
+        if (definition.ContainingAssembly?.Name == "FSharp.Core"
             && definition.ContainingNamespace.ToDisplayString() == "Microsoft.FSharp.Collections")
         {
             switch (definition.MetadataName)
@@ -2418,14 +2471,14 @@ public sealed partial class AkkaSerializerGenerator
     private static TypeMapping MapSingleArgumentCollection(FieldKind kind, INamedTypeSymbol namedType, KnownTypes knownTypes)
     {
         var element = MapCollectionElement(namedType.TypeArguments[0], knownTypes);
-        return new TypeMapping(kind, typeArguments: ImmutableArray.Create(element));
+        return new TypeMapping(kind) { TypeArguments = ImmutableArray.Create(element) };
     }
 
     private static TypeMapping MapKeyValueCollection(FieldKind kind, INamedTypeSymbol namedType, KnownTypes knownTypes)
     {
         var key = MapCollectionElement(namedType.TypeArguments[0], knownTypes, isKeyPosition: true);
         var value = MapCollectionElement(namedType.TypeArguments[1], knownTypes);
-        return new TypeMapping(kind, typeArguments: ImmutableArray.Create(key, value));
+        return new TypeMapping(kind) { TypeArguments = ImmutableArray.Create(key, value) };
     }
 
     /// <summary>
@@ -2523,15 +2576,18 @@ public sealed partial class AkkaSerializerGenerator
         fallback = null;
         if (TryGetCSharpUnionType(type, knownTypes) is { } csharpUnionType)
         {
-            return WithFormatterTarget(new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(csharpUnionType), isValueType: true,
-                unionMembers: ExtractCSharpUnionCases(csharpUnionType, knownTypes)), csharpUnionType);
+            return WithFormatterTarget(new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(csharpUnionType))
+            {
+                IsValueType = true,
+                UnionMembers = ExtractCSharpUnionCases(csharpUnionType, knownTypes)
+            }, csharpUnionType);
         }
 
         if (type is INamedTypeSymbol namedType)
         {
             fallback = WithFormatterTarget(MapTypeCore(namedType, knownTypes), namedType);
             if (IsInferredUnionBase(namedType, fallback, knownTypes))
-                return new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedType), formatterTarget: fallback.FormatterTarget);
+                return new TypeMapping(FieldKind.Union, TypeKey.FromSymbol(namedType)) { FormatterTarget = fallback.FormatterTarget };
         }
 
         return null;

@@ -1601,7 +1601,9 @@ Checks are off until you create the files, so do nothing while you are still des
 
 Reference `Akka.Serialization.V2` in the C# project and install the matching version of
 `Akka.Serialization.Tools`. Create the tool manifest once per repository and commit it so
-other developers and CI can run `dotnet tool restore`.
+other developers and CI can run `dotnet tool restore`. If `update` fails with "did not report
+pending wire entries", check that the tool and the project's `Akka.Serialization.V2` package
+have matching versions, then restore and rebuild.
 
 ```shell
 dotnet new tool-manifest
@@ -1640,9 +1642,43 @@ message B = Akka.Streams.Implementation.StreamRef.CumulativeDemand: map
 field B 1 = SeqNr: Int64 required
 ```
 
-In a key such as `field batch 1[0].2`, `[0]` is the element type of field 1 and `.2` is field 2 of
-that element. Dictionary values use `[1]`. Union cases are named by their manifest in braces. The
-order of the lines does not matter.
+Each nested `[AkkaSerializable]` type and each enum is recorded once, under its full CLR name. A field
+that uses one names it with `Type<...>` or `Enum<...>`, so a value type used by many messages costs a
+few lines, not a few lines per use:
+
+```text
+message order-placed = Shop.OrderPlaced: map
+field order-placed 1 = Net: Type<Shop.Money> required
+field order-placed 2 = Tax: Type<Shop.Money> required
+type Shop.Money = Map
+field Shop.Money 1 = Amount: Int64 required
+field Shop.Money 2 = Currency: Enum<Shop.Currency> required
+enum Shop.Currency USD = 0
+enum Shop.Currency EUR = 1
+```
+
+A top-level message is named by its manifest, as are union cases, in braces. In a key such as
+`case history 1[0]{paid}`, `[0]` is the element type of field 1. Dictionary values use `[1]`. An F#
+union case is named after its union, as in `Shop.Command+Move`, so two unions can share a case name.
+The order of the lines does not matter.
+
+> [!NOTE]
+> The format changed after 1.6.0-rc.2, which wrote a nested type or enum again at each use. The
+> generator does not read baselines in that format, and the build fails. A baseline with no nested
+> types and no enums is the same in both. To regenerate the files from the current code, delete every
+> line that is not a comment in each `WireContracts/*.WireFormat.Shipped.txt` file and run:
+>
+> ```shell
+> dotnet akka-wire update
+> dotnet akka-wire promote
+> ```
+>
+> `update` writes the whole contract to Unshipped and `promote` moves it to Shipped. Run it on code
+> that matches your last release, or move the lines you have not released back to Unshipped.
+>
+> A release copy made by 1.6.0-rc.2 for `dotnet akka-wire check --against` fails the same way, at
+> each line that names a nested type or enum. Regenerate that copy the same way from the released
+> code, or leave `--against` out until you cut the next release.
 
 #### Change a Tracked Serializer
 
@@ -1651,17 +1687,40 @@ order of the lines does not matter.
   `field B 2 = TraceId: String nullable optional`. New messages and union cases still need readers
   deployed before writers.
 * **Breaking changes** to a line in Shipped fail with `AKKASG061`. That covers a changed type,
-  number, manifest or default value, a removed entry, and a new required field on a shipped message.
-  Keep the old field and add a new one that is nullable or has a constructor default.
-* **Renames** are safe on the wire, but the generator cannot tell a rename from a reused number, and
-  swapping the numbers of two `long` fields would put old data in the wrong fields. It reports
-  `AKKASG061` and prints the line with the new name. If you only renamed the field, tuple element,
-  enum member or message type, put that line in Shipped.
+  number, manifest or default value, a removed entry, and a new required field on a shipped message or
+  nested type. Keep the old field and add a new one that is nullable or has a constructor default. A
+  change to a nested type or enum fails once, with the number of messages that use it.
+* **Renames** of a field, tuple element, enum member or message type are safe on the wire, but the
+  generator cannot tell a rename from a reused number, and swapping the numbers of two `long` fields
+  would put old data in the wrong fields. It reports `AKKASG061` and prints the line with the new
+  name. If you only renamed it, put that line in Shipped.
+* **Nested types and enums** have no name on the wire, so you can rename one or move it to another
+  namespace. The generator finds the new name through the shipped lines that use the type, and
+  compares the type's lines under that name. The build passes with either name in Shipped. The
+  `AKKASG065` info, which `dotnet akka-wire check`, `update` and `promote` print, asks you to run
+  `dotnet akka-wire update`, which writes the new name. A rename that comes with a real change still
+  fails at the changed line. A field that switches to another type that has already shipped fails,
+  even if both types have the same fields. If you delete a type and add a new one with the same lines
+  in its place, that counts as a rename: no name is on the wire, so old data reads into the new type
+  the same way.
+* **Some renames are not found**, and fail safe with `AKKASG061`: splitting one type into two,
+  merging two into one, giving the old name to another type in the same change, trading names among
+  types of the same shape, and renaming a nested type in the change that makes it a top-level
+  message. When lines that named a shipped type now name other types, and the generator finds that
+  each of them has the old type's lines under its own name, it reports one error that lists the
+  changed lines. To accept it, write those lines in Shipped, copy the old type's lines under each new
+  name that Shipped does not hold yet, and delete the old type's lines if it is gone. When one of the
+  types has other lines, the error lists each line that differs and asks you to restore the contract,
+  and the new lines are reported as additions too.
+* **A nested type that joins the protocol** by becoming a top-level message keeps its shipped fields.
+  Only its `message` line is new, and it goes in Unshipped. Removing a shipped manifest still fails,
+  even if the type is still used inside another message.
 * **Other changes that keep the bytes** also print the replacement line, with the condition that makes
   it safe. Examples are adding `#nullable enable` and giving a required field a constructor default.
-* **Enums** are written as numbers, so each enum field has a line for every member, such as
-  `enum batch 1 High = 7`. Inserting a member in the middle of an enum without explicit values
-  renumbers the ones after it, and the build fails.
+* **Enums** are written as numbers, so each enum has a line for every member, such as
+  `enum Shop.Currency EUR = 1`, or the line `enum Shop.Currency = Empty` if it has none. Inserting a
+  member in the middle of an enum without explicit values renumbers the ones after it, and the build
+  fails.
 
 Preview and record pending changes, then verify them against the current code.
 
@@ -1680,14 +1739,16 @@ serializer in the project is untracked. You can combine `--all` with `--against`
 #### What Is Not Checked
 
 * A value written by a handwritten formatter appears as `Formatter<Name>`. The generator checks
-  which formatter is used but cannot see the bytes it writes. Cover those with a test that reads
-  stored bytes.
+  the full formatter type, including generic arguments. For example, renaming `Money` to `Cash`
+  still requires review if it changes `Codec<Money>` to `Codec<Cash>`. The generator cannot see
+  the bytes a formatter writes. Cover those with a test that reads stored bytes.
 * Members of .NET's own enums, such as `System.DayOfWeek`, are not recorded, because .NET can add
   members between versions. The field itself is still checked.
 * An envelope field is recorded as `EnvelopePayload`. The serializer of the inner message owns that
   message's contract.
-* The generator trusts the Shipped file. Someone can still edit it together with the code, or delete
-  both files to stop the checks, so review changes to `WireContracts` as you would a public API change.
+* The generator trusts the Shipped file. It checks that Shipped holds every nested type and enum
+  that its lines name, but someone can still edit it together with the code, or delete both files to
+  stop the checks, so review changes to `WireContracts` as you would a public API change.
 
 #### Protect Released Contracts in CI
 
@@ -1699,8 +1760,10 @@ dotnet akka-wire check --against ../release/WireContracts
 ```
 
 This checks the current code and Shipped files against every released serializer by numeric
-ID. It catches deleted baselines, edited rows and new required fields written directly into
-Shipped. A rename also fails so a reviewer can verify that the bytes are compatible.
+ID. It catches deleted baselines, edited lines, released lines moved to Unshipped, and new required
+fields written directly into Shipped. A renamed field, enum member or message type also fails, so a
+reviewer can verify that the bytes are compatible. A renamed nested type or enum passes, with either
+name in Shipped.
 
 ## Diagnostics Reference
 
@@ -1749,7 +1812,7 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG028 | Error | [AkkaField] must be on an accessible instance property or field | The member is static, a constant, private or protected, has no accessible getter, or is the backing field of an auto-property (`[field: AkkaField]`). |
 | AKKASG029 | Error | Protocol message type is not [AkkaSerializable] | Sending a type that implements the serializer's protocol without `[AkkaSerializable]` throws, even if it derives from a registered message. |
 | AKKASG031 | Error | Protocol interface bound by multiple serializers | Two `[AkkaSerializer]` classes bind the same protocol interface. Extended across assemblies: also fires when a local serializer's protocol is bound by a serializer declared in a referenced assembly. See [Serializer Placement](#serializer-placement). |
-| AKKASG032 | Error | Serializer class shape is invalid | The `[AkkaSerializer]` class isn't `partial`, is generic, doesn't derive from `AkkaSerializer`, or has an invalid `CreateSerializerDetails` declaration. Remove the explicit factory declaration or use the signature given in the diagnostic. |
+| AKKASG032 | Error | Serializer class shape is invalid | The `[AkkaSerializer]` class isn't `partial`, is generic, is nested inside another type, doesn't derive from `AkkaSerializer`, or has an invalid `CreateSerializerDetails` declaration. Move a nested class to namespace level. Remove the explicit factory declaration or use the signature given in the diagnostic. |
 | AKKASG033 | Error | Protocol type must be an interface | The `TProtocol` type argument to `[AkkaSerializer<TProtocol>]` isn't an interface. |
 | AKKASG036 | Warning | Union member type is abstract | An abstract union member can never be the exact runtime type, so its dispatch branch is dead code. |
 | AKKASG037 | Info | Manifest on a generic [AkkaSerializable] definition is ignored | A `Manifest` set on the *open* generic definition is ignored; only closed constructions carry one. |
@@ -1772,11 +1835,12 @@ property's type, the attribute was removed, and those ids stay permanent gaps.
 | AKKASG057 | Warning | Member hides an annotated base member | A `new` member without `[AkkaField]` has the name of a base member that has one, so the base member is no longer serialized and its data is dropped. Put `[AkkaField]` on the new member (same index) or rename it. See [Inherited Members](#inherited-members). |
 | AKKASG058 | Warning | [AkkaField] member of a public type is not publicly readable | The type has no generated serializer in its declaring assembly. Make the field or getter public, or generate the serializer there. |
 | AKKASG059 | Warning | Nested value type is not sealed | A field and its unsealed `[AkkaSerializable]` nested value type are declared in this compilation. Seal the nested value type so callers can only assign values the serializer can write. |
-| AKKASG060 | Error | Invalid wire baseline | Supply one shipped and one unshipped file for the serializer. Give every entry a unique key. |
-| AKKASG061 | Error | Shipped wire contract changed | Restore the shipped entry, or make a field added to a shipped message nullable or defaulted. If you only renamed something, put the printed line in Shipped. |
+| AKKASG060 | Error | Invalid wire baseline | Supply one shipped and one unshipped file for the serializer. Give every entry a unique key. Keep the lines of every nested type and enum that Shipped names. |
+| AKKASG061 | Error | Shipped wire contract changed | Restore the shipped entry, or make a field added to a shipped message nullable or defaulted. If you only renamed something, put the printed line in Shipped. If the baseline was written by 1.6.0-rc.2, see the note on the format change under [Track a Serializer](#track-a-serializer). |
 | AKKASG062 | Error | Unshipped wire baseline is out of date | Add the line printed in the error to Unshipped, or remove the line it says is stale. |
-| AKKASG063 | Error | Wire shape cannot be tracked by the baseline | The contract is too deep or too large to describe. Remove the serializer's baseline files. |
+| AKKASG063 | Error | Wire shape cannot be tracked by the baseline | The contract is too deep or too large to describe, a nested type's full name equals a manifest, or the name of a nested type or enum has a space, brace or angle bracket, as an F# name in double backticks can. This applies to nested types and enums only: a top-level message is named by its manifest. Rename the type, or remove the serializer's baseline files. |
 | AKKASG064 | Hidden | Wire contract snapshot | Carries the resolved contract to `dotnet akka-wire` during inspection. |
+| AKKASG065 | Info | Shipped wire baseline uses an old name | A nested type or enum was renamed. The bytes are the same. `dotnet akka-wire check`, `update` and `promote` print it. Run `dotnet akka-wire update` to write the new name in Shipped. |
 
 ## Limitations Today and Planned Changes
 

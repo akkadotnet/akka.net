@@ -63,12 +63,20 @@ namespace Akka.Cluster.Sharding
             internal readonly IActorRef ShardRegion;
 
             /// <summary>
+            /// The shards that the region runs or would start again, or <c>null</c> if it runs a version that doesn't report them.
+            /// </summary>
+            [AkkaField(2)]
+            internal readonly IImmutableSet<ShardId>? Shards;
+
+            /// <summary>
             /// Creates a new <see cref="Register"/> request for a given <paramref name="shardRegion"/>.
             /// </summary>
             /// <param name="shardRegion">The region actor registering with the coordinator.</param>
-            public Register(IActorRef shardRegion)
+            /// <param name="shards">The shards that the region runs or would start again.</param>
+            public Register(IActorRef shardRegion, IImmutableSet<ShardId>? shards = null)
             {
                 ShardRegion = shardRegion;
+                Shards = shards;
             }
 
             #region Equals
@@ -84,7 +92,8 @@ namespace Akka.Cluster.Sharding
                 if (other is null) return false;
                 if (ReferenceEquals(other, this)) return true;
 
-                return ShardRegion.Equals(other.ShardRegion);
+                return ShardRegion.Equals(other.ShardRegion)
+                    && (Shards ?? ImmutableHashSet<ShardId>.Empty).SetEquals(other.Shards ?? ImmutableHashSet<ShardId>.Empty);
             }
 
             /// <inheritdoc/>
@@ -94,7 +103,7 @@ namespace Akka.Cluster.Sharding
             }
 
             /// <inheritdoc/>
-            public override string ToString() => $"Register({ShardRegion})";
+            public override string ToString() => $"Register({ShardRegion}, [{string.Join(", ", Shards ?? ImmutableHashSet<ShardId>.Empty)}])";
 
             #endregion
         }
@@ -1805,6 +1814,7 @@ namespace Akka.Cluster.Sharding
                         if (State.Regions.ContainsKey(m.ShardRegion))
                         {
                             m.ShardRegion.Tell(new RegisterAck(_context.Self));
+                            ReconcileHostedShards(m);
                             AllocateShardHomesForRememberEntities();
                         }
                         else
@@ -1815,6 +1825,7 @@ namespace Akka.Cluster.Sharding
                                 State = State.Updated(evt);
                                 _context.Watch(m.ShardRegion);
                                 m.ShardRegion.Tell(new RegisterAck(_context.Self));
+                                ReconcileHostedShards(m);
                                 AllocateShardHomesForRememberEntities();
                             });
                         }
@@ -1886,6 +1897,10 @@ namespace Akka.Cluster.Sharding
 
                 case AllocateShardResult m when m.ShardRegion != null:
                     ContinueGetShardHome(m.Shard, m.ShardRegion, m.GetShardHomeSender);
+                    return true;
+
+                case BeginHandOffAck _:
+                    // the answer to ReconcileHostedShards, a rebalance worker gets its own
                     return true;
 
                 case ShardStarted m:
@@ -2412,6 +2427,40 @@ namespace Akka.Cluster.Sharding
                 foreach (var shard in State.UnallocatedShards)
                 {
                     _context.Self.Tell(new GetShardHome(shard), _ignoreRef);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The recovered state can be wrong about what a region runs, for example when a second cluster wrote to the same
+        /// journal. Keep a shard where it runs if it has no home, and stop it if its home is another region.
+        /// </summary>
+        private void ReconcileHostedShards(Register registration)
+        {
+            if (registration.Shards is null)
+                return;
+
+            var region = registration.ShardRegion;
+            foreach (var shard in registration.Shards)
+            {
+                if (State.Shards.TryGetValue(shard, out var home) && home.Equals(region))
+                    continue;
+
+                if (home is null
+                    && !_rebalanceInProgress.ContainsKey(shard)
+                    && !_gracefulShutdownInProgress.Contains(region)
+                    && !_regionTerminationInProgress.Contains(region))
+                {
+                    Log.Info("{0}: Shard [{1}] has no home, but already runs at [{2}]. Allocating it there.", TypeName, shard, region);
+                    ContinueGetShardHome(shard, region, _ignoreRef);
+                }
+                else
+                {
+                    Log.Warning("{0}: Shard [{1}] runs at [{2}], but its home is [{3}]. Stopping it at [{2}].",
+                        TypeName, shard, region, home?.ToString() ?? "not decided yet");
+                    // not a rebalance, the shard keeps its home. The region forgets that it was the home, then stops the shard.
+                    region.Tell(new BeginHandOff(shard), _context.Self);
+                    region.Tell(new HandOff(shard), _context.Self);
                 }
             }
         }

@@ -960,7 +960,8 @@ namespace Akka.Streams.Implementation.IO
             localAddressPromise.Task.ContinueWith(t =>
                 {
                     if (t.IsCanceled) outgoingConnectionPromise.TrySetCanceled();
-                    else if (t.IsFaulted) outgoingConnectionPromise.TrySetException(t.Exception);
+                    // pass the inner exceptions, as TrySetException wraps its argument in another AggregateException
+                    else if (t.IsFaulted) outgoingConnectionPromise.TrySetException(t.Exception.InnerExceptions);
                     else outgoingConnectionPromise.TrySetResult(new StreamTcp.OutgoingConnection(_remoteAddress, t.Result));
                 }, TaskContinuationOptions.AttachedToParent);
 

@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Akka.Streams.Stage;
+using Akka.Util.Internal;
 
 #nullable enable
 
@@ -50,7 +51,7 @@ namespace Akka.Streams.Implementation
             // actor stops.
             _reader.Completion.ContinueWith(t =>
             {
-                if (t.Exception is { } failure) _onReaderComplete(failure);
+                if (t.Exception is { } failure) _onReaderComplete(failure.UnwrapSingle());
                 else if (t.IsCanceled)
                     _onReaderComplete(new TaskCanceledException(t));
                 else _onReaderComplete(null);
@@ -165,7 +166,7 @@ namespace Akka.Streams.Implementation
         private void ContinueAsyncRead(Task<bool> t)
         {
             if (t.Exception is { } failure)
-                _onValueReadFailure(failure);
+                _onValueReadFailure(failure.UnwrapSingle());
             else if (t.IsCanceled)
                 _onValueReadFailure(new TaskCanceledException(t));
             else

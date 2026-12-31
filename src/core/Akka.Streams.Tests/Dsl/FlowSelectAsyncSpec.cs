@@ -148,9 +148,80 @@ namespace Akka.Streams.Tests.Dsl
                 sub.Request(10);
 
                 var exception = await c.ExpectErrorAsync();
-                exception.InnerException!.Message.Should().Be("err1");
+                exception.Should().BeOfType<TestException>().Which.Message.Should().Be("err1");
             }, Materializer).WaitAsync(RemainingOrDefault);
         }
+
+        // A task that has already failed is handled synchronously, without awaiting it. The decider must
+        // get the task's own exception, not the AggregateException that Task.Exception wraps it in.
+        [Fact]
+        public async Task A_Flow_with_SelectAsync_must_pass_the_failure_of_an_already_failed_task_to_the_decider()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var failure = new TestException("err3");
+                var decided = new List<Exception>();
+                await Source.From(Enumerable.Range(1, 5))
+                    .SelectAsync(4, n => n == 3 ? Task.FromException<int>(failure) : Task.FromResult(n))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(ex =>
+                    {
+                        decided.Add(ex);
+                        return Directive.Resume;
+                    }))
+                    .RunWith(this.SinkProbe<int>(), Materializer)
+                    .Request(10)
+                    .ExpectNext(1, 2, 4, 5)
+                    .ExpectCompleteAsync();
+
+                decided.Should().ContainSingle().Which.Should().BeSameAs(failure);
+            }, Materializer);
+        }
+
+#nullable enable
+        [Theory(DisplayName = "SelectAsync must preserve all faults from a task")]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Should_Preserve_All_Task_Faults_When_The_Task_Completes(bool alreadyFaulted)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var failures = new[] { new TestException("first"), new TestException("second") };
+                var task = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var secondMapped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var decidedFailure = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (alreadyFaulted)
+                    task.SetException(failures);
+
+                var probe = Source.From(new[] { 1, 2 })
+                    .SelectAsync(2, element =>
+                    {
+                        if (element == 1)
+                            return task.Task;
+
+                        secondMapped.SetResult();
+                        return Task.FromResult(element);
+                    })
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(exception =>
+                    {
+                        decidedFailure.TrySetResult(exception);
+                        return Directive.Stop;
+                    }))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+                await probe.RequestAsync(2);
+
+                if (!alreadyFaulted)
+                {
+                    // Mapping the second element ensures the stage has accepted the first as a pending task.
+                    await secondMapped.Task.WaitAsync(RemainingOrDefault);
+                    task.SetException(failures);
+                }
+
+                var error = await probe.ExpectErrorAsync().WaitAsync(RemainingOrDefault);
+                error.Should().BeOfType<AggregateException>().Which.InnerExceptions.Should().Equal(failures);
+                (await decidedFailure.Task.WaitAsync(RemainingOrDefault)).Should().BeSameAs(error);
+            }, Materializer);
+        }
+#nullable restore
 
         [Fact]
         public async Task A_Flow_with_SelectAsync_must_signal_task_failure()
@@ -242,24 +313,21 @@ namespace Akka.Streams.Tests.Dsl
                 switch (await probe.ExpectNextOrErrorAsync())
                 {
                     case Exception ex:
-                        ex.Should().BeOfType<AggregateException>()
-                            .Which.InnerException.Should().BeOfType<TestException>()
+                        ex.Should().BeOfType<TestException>()
                             .Which.Message.Should().Be("Boom at C");  // fine, error can over-take elements
                         return;
                     case "A":
                         switch (await probe.ExpectNextOrErrorAsync())
                         {
                             case Exception ex:
-                                ex.Should().BeOfType<AggregateException>()
-                                    .Which.InnerException.Should().BeOfType<TestException>()
+                                ex.Should().BeOfType<TestException>()
                                     .Which.Message.Should().Be("Boom at C");  // fine, error can over-take elements
                                 return;
                             case "B":
                                 switch (await probe.ExpectNextOrErrorAsync())
                                 {
                                     case Exception ex:
-                                        ex.Should().BeOfType<AggregateException>()
-                                            .Which.InnerException.Should().BeOfType<TestException>()
+                                        ex.Should().BeOfType<TestException>()
                                             .Which.Message.Should().Be("Boom at C");  // fine
                                         return;
                                     case string s:

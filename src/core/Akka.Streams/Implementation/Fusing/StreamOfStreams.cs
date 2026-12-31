@@ -398,6 +398,7 @@ namespace Akka.Streams.Implementation.Fusing
                 SetHandler(_stage.Out, this);
             }
 
+#nullable enable
             public void OnPush()
             {
                 try
@@ -417,14 +418,18 @@ namespace Akka.Streams.Implementation.Fusing
                             _nextElementValue = element;
                         }
                     }
+                    else if (_closedSubstreams.Contains(key))
+                    {
+                        // A remembered key already counts toward the limit and needs no new substream.
+                        if (!HasBeenPulled(_stage.In))
+                            Pull(_stage.In);
+                    }
                     else
                     {
                         if (_stage._maxSubstreams > -1 && _activeSubstreams.Count + _closedSubstreams.Count == _stage._maxSubstreams)
                             throw new TooManySubstreamsOpenException();
-                        if (_closedSubstreams.Contains(key) && !HasBeenPulled(_stage.In))
-                            Pull(_stage.In);
-                        else
-                            RunSubstream(key, element);
+
+                        RunSubstream(key, element);
                     }
                 }
                 catch (Exception ex)
@@ -436,6 +441,7 @@ namespace Akka.Streams.Implementation.Fusing
                         Pull(_stage.In);
                 }
             }
+#nullable restore
 
             public void OnPull()
             {

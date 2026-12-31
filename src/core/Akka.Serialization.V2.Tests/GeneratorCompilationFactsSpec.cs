@@ -362,21 +362,24 @@ public sealed class GeneratorCompilationFactsSpec
 
     private static AkkaSerializerGenerator.SerializerInfo BuildSerializerInfo(AkkaSerializerGenerator.TypeKey protocolTypeKey)
     {
-        return new AkkaSerializerGenerator.SerializerInfo(
-            ns: "FactsSample",
-            className: "TestSerializer",
-            key: new AkkaSerializerGenerator.TypeKey("FactsSample.TestSerializer", ImmutableArray<AkkaSerializerGenerator.TypeKey>.Empty, "global::FactsSample.TestSerializer"),
-            fullyQualifiedName: "global::FactsSample.TestSerializer",
-            name: "test-serializer",
-            serializerId: 1,
-            protocolTypeKey: protocolTypeKey,
-            protocolTypeIsInterface: true,
-            declaredAccessibility: Accessibility.Public,
-            formatters: ImmutableArray<AkkaSerializerGenerator.FormatterInfo>.Empty,
-            closedGenericRegistrations: ImmutableArray<AkkaSerializerGenerator.ClosedGenericRegistrationInfo>.Empty,
-            closedGenericSchemas: ImmutableArray<AkkaSerializerGenerator.MessageInfo>.Empty,
-            isPartial: true,
-            isGeneric: false,
-            derivesFromAkkaSerializerBase: true);
+        return new AkkaSerializerGenerator.SerializerInfo
+        {
+            Namespace = "FactsSample",
+            ClassName = "TestSerializer",
+            Key = new AkkaSerializerGenerator.TypeKey("FactsSample.TestSerializer", ImmutableArray<AkkaSerializerGenerator.TypeKey>.Empty, "global::FactsSample.TestSerializer"),
+            FullyQualifiedName = "global::FactsSample.TestSerializer",
+            Name = "test-serializer",
+            SerializerId = 1,
+            ProtocolTypeKey = protocolTypeKey,
+            ProtocolTypeIsInterface = true,
+            DeclaredAccessibility = Accessibility.Public,
+            Formatters = ImmutableArray<AkkaSerializerGenerator.FormatterInfo>.Empty,
+            ClosedGenericRegistrations = ImmutableArray<AkkaSerializerGenerator.ClosedGenericRegistrationInfo>.Empty,
+            ClosedGenericSchemas = ImmutableArray<AkkaSerializerGenerator.MessageInfo>.Empty,
+            IsPartial = true,
+            IsGeneric = false,
+            IsNested = false,
+            DerivesFromAkkaSerializerBase = true
+        };
     }
 }

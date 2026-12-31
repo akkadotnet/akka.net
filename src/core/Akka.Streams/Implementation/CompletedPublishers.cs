@@ -8,6 +8,7 @@
 using System;
 using System.Threading.Tasks;
 using Akka.Streams.Util;
+using Akka.Util.Internal;
 using Reactive.Streams;
 
 namespace Akka.Streams.Implementation
@@ -177,7 +178,7 @@ namespace Akka.Streams.Implementation
             ReactiveStreamsCompliance.TryOnSubscribe(subscriber, new MaybeSubscription(subscriber, Promise));
             Promise.Task.ContinueWith(t =>
             {
-                ReactiveStreamsCompliance.TryOnError(subscriber, t.Exception);
+                ReactiveStreamsCompliance.TryOnError(subscriber, t.Exception?.UnwrapSingle());
             }, TaskContinuationOptions.NotOnRanToCompletion);
         }
 

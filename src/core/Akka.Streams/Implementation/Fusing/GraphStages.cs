@@ -896,6 +896,13 @@ namespace Akka.Streams.Implementation.Fusing
 
             private void OnTaskSourceCompleted(Task<Source<T, M>> t)
             {
+                if (t.IsFaulted || t.IsCanceled)
+                {
+                    // not t.Result, which would throw the failure wrapped in an AggregateException
+                    FailWith(t.GetFailure());
+                    return;
+                }
+
                 try
                 {
                     var runnable = Source.FromGraph(t.Result).ToMaterialized(_sinkIn.Sink, Keep.Left);
@@ -910,14 +917,16 @@ namespace Akka.Streams.Implementation.Fusing
                 }
                 catch (Exception ex)
                 {
-                    _sinkIn.Cancel();
-                    _materialized.TrySetException(ex);
-                    FailStage(ex);
+                    FailWith(ex);
                 }
             }
 
-            private Exception Flatten(AggregateException exception) =>
-                exception.InnerExceptions.Count == 1 ? exception.InnerExceptions[0] : exception;
+            private void FailWith(Exception ex)
+            {
+                _sinkIn.Cancel();
+                _materialized.TrySetException(ex);
+                FailStage(ex);
+            }
         }
 
         #endregion
@@ -971,15 +980,12 @@ namespace Akka.Streams.Implementation.Fusing
                         Emit(_stage.Outlet, t.Result, CompleteStage);
                     else
                         FailStage(t.IsFaulted
-                            ? Flatten(t.Exception)
+                            ? t.Exception.UnwrapSingle()
                             : new TaskCanceledException("Task was cancelled."));
                 });
                 _stage._task.ContinueWith(t => callback(t), TaskContinuationOptions.ExecuteSynchronously);
                 SetHandler(_stage.Outlet, EagerTerminateOutput); // After first pull we won't produce anything more
             }
-
-            private Exception Flatten(AggregateException exception)
-                => exception.InnerExceptions.Count == 1 ? exception.InnerExceptions[0] : exception;
         }
         #endregion
 

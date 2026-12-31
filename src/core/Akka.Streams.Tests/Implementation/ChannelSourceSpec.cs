@@ -66,7 +66,7 @@ namespace Akka.Streams.Tests.Implementation
 
             channel.Writer.Complete(failure);
 
-            probe.ExpectError().InnerException.Should().Be(failure);
+            probe.ExpectError().Should().BeSameAs(failure);
         }
 
         [Fact]

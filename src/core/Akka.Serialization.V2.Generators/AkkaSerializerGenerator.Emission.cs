@@ -33,25 +33,11 @@ namespace Akka.Serialization.V2.Generators;
 /// model -- like <see cref="SerializerGate"/>, it lives at namespace scope instead of nested under
 /// <see cref="AkkaSerializerGenerator"/>.
 /// </summary>
-internal readonly struct ResolvedSerializerMessages
-{
-    public ResolvedSerializerMessages(
-        ImmutableArray<AkkaSerializerGenerator.MessageInfo> topLevelMessages,
-        ImmutableArray<AkkaSerializerGenerator.MessageInfo> reachableMessages,
-        ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.MessageInfo> resolvedMessagesByType,
-        ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.AccessibilityFailure> accessibilityFailuresByType)
-    {
-        AccessibilityFailuresByType = accessibilityFailuresByType;
-        TopLevelMessages = topLevelMessages;
-        ReachableMessages = reachableMessages;
-        ResolvedMessagesByType = resolvedMessagesByType;
-    }
-
-    public ImmutableArray<AkkaSerializerGenerator.MessageInfo> TopLevelMessages { get; }
-    public ImmutableArray<AkkaSerializerGenerator.MessageInfo> ReachableMessages { get; }
-    public ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.MessageInfo> ResolvedMessagesByType { get; }
-    public ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.AccessibilityFailure> AccessibilityFailuresByType { get; }
-}
+internal readonly record struct ResolvedSerializerMessages(
+    ImmutableArray<AkkaSerializerGenerator.MessageInfo> TopLevelMessages,
+    ImmutableArray<AkkaSerializerGenerator.MessageInfo> ReachableMessages,
+    ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.MessageInfo> ResolvedMessagesByType,
+    ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.AccessibilityFailure> AccessibilityFailuresByType);
 
 public sealed partial class AkkaSerializerGenerator
 {
@@ -275,16 +261,19 @@ public sealed partial class AkkaSerializerGenerator
         var resolvedClosedGenericSchemas = ResolveClosedGenericSchemas(serializer);
         var resolvedMessagesByType = BuildResolvedMessageTable(resolved.ReachableMessages);
 
-        return ResolvedSerializer.Emittable(
-            serializer,
-            gate.Diagnostics,
-            resolvedMessagesByType,
-            topLevelMessages,
-            resolved.ReachableMessages,
-            resolvedClosedGenericSchemas,
-            usedFormatters,
-            unionPlan,
-            validationDiagnostics.ToImmutable());
+        return new ResolvedSerializer
+        {
+            Serializer = serializer,
+            IsEmittable = true,
+            GateDiagnostics = gate.Diagnostics,
+            ResolvedMessagesByType = resolvedMessagesByType,
+            TopLevelMessages = topLevelMessages,
+            ReachableMessages = resolved.ReachableMessages,
+            ClosedGenericSchemas = resolvedClosedGenericSchemas,
+            UsedFormatters = usedFormatters,
+            UnionPlan = unionPlan,
+            ValidationDiagnostics = validationDiagnostics.ToImmutable()
+        };
     }
 
     /// <summary>
@@ -784,13 +773,13 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (FindFormatter(child, messageFormatters, serializerFormatters) is { } formatter)
             {
-                resolved.Add(new TypeMapping(
-                    FieldKind.Formatted,
-                    formatter.TargetTypeKey,
-                    isValueType: formatter.IsTargetValueType,
-                    declaredTypeName: child.DeclaredTypeName,
-                    isNullable: child.IsNullable,
-                    formatter: formatter));
+                resolved.Add(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey)
+                {
+                    IsValueType = formatter.IsTargetValueType,
+                    DeclaredTypeName = child.DeclaredTypeName,
+                    IsNullable = child.IsNullable,
+                    Formatter = formatter
+                });
             }
             else if (child.Kind == FieldKind.Union && child.UnionMembers.IsEmpty)
             {
@@ -1536,18 +1525,7 @@ public sealed partial class AkkaSerializerGenerator
         }
     }
 
-    private readonly struct Utf8Candidate
-    {
-        public Utf8Candidate(ClosedSetMember message, byte[] bytes)
-        {
-            Message = message;
-            Bytes = bytes;
-        }
-
-        public ClosedSetMember Message { get; }
-
-        public byte[] Bytes { get; }
-    }
+    private readonly record struct Utf8Candidate(ClosedSetMember Message, byte[] Bytes);
 
     // Empty means the manifest keeps string dispatch.
     private static byte[] SafeUtf8Manifest(string manifest)
@@ -2504,52 +2482,11 @@ public sealed partial class AkkaSerializerGenerator
 
         switch (field.Mapping.Kind)
         {
-            case FieldKind.String:
-            case FieldKind.Int32:
-            case FieldKind.Int64:
-            case FieldKind.Boolean:
-            case FieldKind.Double:
-            case FieldKind.Single:
-            case FieldKind.Int16:
-            case FieldKind.SByte:
-            case FieldKind.Byte:
-            case FieldKind.UInt16:
-            case FieldKind.UInt32:
-            case FieldKind.UInt64:
-                w.Raw("writer.Write").Raw(field.Mapping.Kind.ToString()).Raw("(").Value(value).Line(");");
-                break;
-            case FieldKind.ByteArray:
-                if (field.RejectsNull)
-                    w.Raw("writer.WriteBinary(").Value(value).Line(");");
-                else
-                    EmitWriteNullableBinary(w, value);
-                break;
-            case FieldKind.Char:
-                w.Raw("writer.WriteUInt16((ushort)").Value(value).Line(");");
-                break;
-            case FieldKind.TimeSpan:
-                w.Raw("writer.WriteInt64(").Value(value).Line(".Ticks);");
-                break;
-            case FieldKind.Decimal:
-                w.Raw("WriteDecimal(ref writer, ").Value(value).Line(");");
-                break;
-            case FieldKind.Guid:
-                w.Raw("WriteGuid(ref writer, ").Value(value).Line(");");
-                break;
-            case FieldKind.DateTime:
-                w.Raw("WriteDateTime(ref writer, ").Value(value).Line(");");
-                break;
-            case FieldKind.DateTimeOffset:
-                w.Raw("WriteDateTimeOffset(ref writer, ").Value(value).Line(");");
-                break;
-            case FieldKind.ActorRef:
-                w.Raw("WriteActorRef(ref writer, ").Value(value).Line(");");
+            case FieldKind.ByteArray when field.RejectsNull:
+                w.Raw("writer.WriteBinary(").Value(value).Line(");");
                 break;
             case FieldKind.EnvelopePayload:
                 w.Raw("WriteEnvelopePayload(ref writer, ").Value(value).Line(");");
-                break;
-            case FieldKind.Enum:
-                w.Raw("writer.WriteInt32((int)").Value(value).Line(");");
                 break;
             case FieldKind.Object:
                 // GenerateWriteField already unwrapped nullable structs.
@@ -2589,6 +2526,9 @@ public sealed partial class AkkaSerializerGenerator
                 {
                     w.Raw("Write").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref writer, ").Value(Bridged(field.Mapping, value)).Line(");");
                 }
+                break;
+            default:
+                EmitScalarWrite(w, field.Mapping, value);
                 break;
         }
     }
@@ -2684,71 +2624,8 @@ public sealed partial class AkkaSerializerGenerator
 
         switch (field.Mapping.Kind)
         {
-            case FieldKind.String:
-                w.Local(target).Line(" = reader.ReadString();");
-                break;
-            case FieldKind.ByteArray:
-                w.Local(target).Line(" = reader.TryReadNil() ? null : reader.ReadBinary();");
-                break;
-            case FieldKind.Int32:
-                w.Local(target).Line(" = reader.ReadInt32();");
-                break;
-            case FieldKind.Int64:
-                w.Local(target).Line(" = reader.ReadInt64();");
-                break;
-            case FieldKind.Boolean:
-                w.Local(target).Line(" = reader.ReadBoolean();");
-                break;
-            case FieldKind.Double:
-                w.Local(target).Line(" = reader.ReadDouble();");
-                break;
-            case FieldKind.Single:
-                w.Local(target).Line(" = ReadSingle(ref reader);");
-                break;
-            case FieldKind.Int16:
-                w.Local(target).Line(" = ReadInt16(ref reader);");
-                break;
-            case FieldKind.SByte:
-                w.Local(target).Line(" = ReadSByte(ref reader);");
-                break;
-            case FieldKind.Byte:
-                w.Local(target).Line(" = ReadByte(ref reader);");
-                break;
-            case FieldKind.UInt16:
-                w.Local(target).Line(" = ReadUInt16(ref reader);");
-                break;
-            case FieldKind.UInt32:
-                w.Local(target).Line(" = ReadUInt32(ref reader);");
-                break;
-            case FieldKind.UInt64:
-                w.Local(target).Line(" = ReadUInt64(ref reader);");
-                break;
-            case FieldKind.Char:
-                w.Local(target).Line(" = ReadChar(ref reader);");
-                break;
-            case FieldKind.TimeSpan:
-                w.Local(target).Line(" = ReadTimeSpan(ref reader);");
-                break;
-            case FieldKind.Decimal:
-                w.Local(target).Line(" = ReadDecimal(ref reader);");
-                break;
-            case FieldKind.Guid:
-                w.Local(target).Line(" = ReadGuid(ref reader);");
-                break;
-            case FieldKind.DateTime:
-                w.Local(target).Line(" = ReadDateTime(ref reader);");
-                break;
-            case FieldKind.DateTimeOffset:
-                w.Local(target).Line(" = ReadDateTimeOffset(ref reader);");
-                break;
-            case FieldKind.ActorRef:
-                w.Local(target).Line(" = ReadActorRef(ref reader);");
-                break;
             case FieldKind.EnvelopePayload:
                 w.Local(target).Raw(" = ReadEnvelopePayload<").Type(TypeName.Global(field.TypeFullName)).Line(">(ref reader, in __source);");
-                break;
-            case FieldKind.Enum:
-                w.Local(target).Raw(" = (").Type(TypeName.Global(field.Mapping.TypeFullName)).Line(")reader.ReadInt32();");
                 break;
             case FieldKind.Object:
                 w.Local(target).Raw(" = Read").Identifier(GetObjectMethodName(field.Mapping)).Raw("(ref reader, in __source)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
@@ -2758,6 +2635,11 @@ public sealed partial class AkkaSerializerGenerator
                 break;
             case FieldKind.Union:
                 w.Local(target).Raw(" = Read").Identifier(unionHelpers[BuildUnionSignature(field)]).Raw("(ref reader, in __source)").Raw(field.Mapping.NeedsNullabilityBridge ? "!" : "").Line(";");
+                break;
+            default:
+                w.Local(target).Raw(" = ");
+                EmitScalarReadExpression(w, field.Mapping);
+                w.Line(";");
                 break;
         }
     }
