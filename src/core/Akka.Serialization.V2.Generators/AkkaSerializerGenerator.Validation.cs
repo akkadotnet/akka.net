@@ -30,17 +30,7 @@ namespace Akka.Serialization.V2.Generators;
 /// <c>Local</c>/<c>ValueExpr</c>/<c>TypeName</c> in CodeWriter.cs -- it lives at namespace scope
 /// instead of nested under <see cref="AkkaSerializerGenerator"/>.
 /// </summary>
-internal readonly struct SerializerGate
-{
-    public SerializerGate(bool isEmittable, ImmutableArray<AkkaSerializerGenerator.DiagnosticSpec> diagnostics)
-    {
-        IsEmittable = isEmittable;
-        Diagnostics = diagnostics;
-    }
-
-    public bool IsEmittable { get; }
-    public ImmutableArray<AkkaSerializerGenerator.DiagnosticSpec> Diagnostics { get; }
-}
+internal readonly record struct SerializerGate(bool IsEmittable, ImmutableArray<AkkaSerializerGenerator.DiagnosticSpec> Diagnostics);
 
 public sealed partial class AkkaSerializerGenerator
 {

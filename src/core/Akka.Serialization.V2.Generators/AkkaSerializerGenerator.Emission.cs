@@ -33,25 +33,11 @@ namespace Akka.Serialization.V2.Generators;
 /// model -- like <see cref="SerializerGate"/>, it lives at namespace scope instead of nested under
 /// <see cref="AkkaSerializerGenerator"/>.
 /// </summary>
-internal readonly struct ResolvedSerializerMessages
-{
-    public ResolvedSerializerMessages(
-        ImmutableArray<AkkaSerializerGenerator.MessageInfo> topLevelMessages,
-        ImmutableArray<AkkaSerializerGenerator.MessageInfo> reachableMessages,
-        ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.MessageInfo> resolvedMessagesByType,
-        ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.AccessibilityFailure> accessibilityFailuresByType)
-    {
-        AccessibilityFailuresByType = accessibilityFailuresByType;
-        TopLevelMessages = topLevelMessages;
-        ReachableMessages = reachableMessages;
-        ResolvedMessagesByType = resolvedMessagesByType;
-    }
-
-    public ImmutableArray<AkkaSerializerGenerator.MessageInfo> TopLevelMessages { get; }
-    public ImmutableArray<AkkaSerializerGenerator.MessageInfo> ReachableMessages { get; }
-    public ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.MessageInfo> ResolvedMessagesByType { get; }
-    public ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.AccessibilityFailure> AccessibilityFailuresByType { get; }
-}
+internal readonly record struct ResolvedSerializerMessages(
+    ImmutableArray<AkkaSerializerGenerator.MessageInfo> TopLevelMessages,
+    ImmutableArray<AkkaSerializerGenerator.MessageInfo> ReachableMessages,
+    ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.MessageInfo> ResolvedMessagesByType,
+    ImmutableDictionary<AkkaSerializerGenerator.TypeKey, AkkaSerializerGenerator.AccessibilityFailure> AccessibilityFailuresByType);
 
 public sealed partial class AkkaSerializerGenerator
 {
@@ -275,16 +261,19 @@ public sealed partial class AkkaSerializerGenerator
         var resolvedClosedGenericSchemas = ResolveClosedGenericSchemas(serializer);
         var resolvedMessagesByType = BuildResolvedMessageTable(resolved.ReachableMessages);
 
-        return ResolvedSerializer.Emittable(
-            serializer,
-            gate.Diagnostics,
-            resolvedMessagesByType,
-            topLevelMessages,
-            resolved.ReachableMessages,
-            resolvedClosedGenericSchemas,
-            usedFormatters,
-            unionPlan,
-            validationDiagnostics.ToImmutable());
+        return new ResolvedSerializer
+        {
+            Serializer = serializer,
+            IsEmittable = true,
+            GateDiagnostics = gate.Diagnostics,
+            ResolvedMessagesByType = resolvedMessagesByType,
+            TopLevelMessages = topLevelMessages,
+            ReachableMessages = resolved.ReachableMessages,
+            ClosedGenericSchemas = resolvedClosedGenericSchemas,
+            UsedFormatters = usedFormatters,
+            UnionPlan = unionPlan,
+            ValidationDiagnostics = validationDiagnostics.ToImmutable()
+        };
     }
 
     /// <summary>
@@ -784,13 +773,13 @@ public sealed partial class AkkaSerializerGenerator
         {
             if (FindFormatter(child, messageFormatters, serializerFormatters) is { } formatter)
             {
-                resolved.Add(new TypeMapping(
-                    FieldKind.Formatted,
-                    formatter.TargetTypeKey,
-                    isValueType: formatter.IsTargetValueType,
-                    declaredTypeName: child.DeclaredTypeName,
-                    isNullable: child.IsNullable,
-                    formatter: formatter));
+                resolved.Add(new TypeMapping(FieldKind.Formatted, formatter.TargetTypeKey)
+                {
+                    IsValueType = formatter.IsTargetValueType,
+                    DeclaredTypeName = child.DeclaredTypeName,
+                    IsNullable = child.IsNullable,
+                    Formatter = formatter
+                });
             }
             else if (child.Kind == FieldKind.Union && child.UnionMembers.IsEmpty)
             {
@@ -1536,18 +1525,7 @@ public sealed partial class AkkaSerializerGenerator
         }
     }
 
-    private readonly struct Utf8Candidate
-    {
-        public Utf8Candidate(ClosedSetMember message, byte[] bytes)
-        {
-            Message = message;
-            Bytes = bytes;
-        }
-
-        public ClosedSetMember Message { get; }
-
-        public byte[] Bytes { get; }
-    }
+    private readonly record struct Utf8Candidate(ClosedSetMember Message, byte[] Bytes);
 
     // Empty means the manifest keeps string dispatch.
     private static byte[] SafeUtf8Manifest(string manifest)
