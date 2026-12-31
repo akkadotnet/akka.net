@@ -16,6 +16,10 @@ namespace Akka.Streams.Dsl
     /// SubFlows cannot contribute to the super-flowâ€™s materialized value since they
     /// are materialized later, during the runtime of the flow graph processing.
     /// </summary>
+    /// <remarks>
+    /// Use <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> or <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to merge the
+    /// subflows back into the stream they came from, or <see cref="To{TMat2}"/> to connect each of them to a sink.
+    /// </remarks>
     /// <typeparam name="TOut">The element type emitted by each subflow.</typeparam>
     /// <typeparam name="TMat">The materialized value type preserved from the enclosing stream.</typeparam>
     /// <typeparam name="TClosed">The type returned when the subflow is connected to a sink.</typeparam>

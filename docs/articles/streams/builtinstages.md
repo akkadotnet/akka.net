@@ -1068,6 +1068,8 @@ This operation demultiplexes the incoming stream into separate output streams, o
 key is computed for each element using the given function. When a new key is encountered for the first time
 a new substream is opened and subsequently fed with all elements belonging to that key.
 
+Use [MergeToSource or MergeToFlow](#mergetosource-and-mergetoflow) to merge the substreams back into one stream.
+
 <!-- markdownlint-disable MD028 -->
 > [!NOTE]
 > If `allowClosedSubstreamRecreation` is set to `true` substream completion and incoming elements are subject to race-conditions. If elements arrive for a stream that is in the process of closing these elements might get lost.
@@ -1085,6 +1087,8 @@ there is an element pending for a group whose substream backpressures
 
 Split off elements into a new substream whenever a predicate function return ``true``.
 
+Use [MergeToSource or MergeToFlow](#mergetosource-and-mergetoflow) to merge the substreams back into one stream.
+
 **emits** an element for which the provided predicate is true, opening and emitting a new substream for subsequent elements
 
 **backpressures** when there is an element pending for the next substream, but the previous is not fully consumed yet, or the substream backpressures
@@ -1094,6 +1098,8 @@ Split off elements into a new substream whenever a predicate function return ``t
 ### SplitAfter
 
 End the current substream whenever a predicate returns ``true``, starting a new substream for the next element.
+
+Use [MergeToSource or MergeToFlow](#mergetosource-and-mergetoflow) to merge the substreams back into one stream.
 
 **emits** when an element passes through. When the provided predicate is true it emits the element * and opens a new substream for subsequent element
 

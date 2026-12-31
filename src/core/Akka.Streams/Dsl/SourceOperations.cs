@@ -1308,6 +1308,9 @@ namespace Akka.Streams.Dsl
         /// emits them to a stream of output streams, always beginning a new one with
         /// the current element if the given predicate returns true for it.
         /// </summary>
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> to merge the substreams back into a <see cref="Source{TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TOut">The source element type distributed among substreams.</typeparam>
         /// <typeparam name="TMat">The source materialized value type.</typeparam>
         /// <param name="flow">The source to split into substreams.</param>
@@ -1374,6 +1377,9 @@ namespace Akka.Streams.Dsl
         /// emits them to a stream of output streams. It *ends* the current substream when the
         /// predicate is true.
         /// </summary>
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToSource{TOut,TMat}"/> to merge the substreams back into a <see cref="Source{TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TOut">The source element type distributed among substreams.</typeparam>
         /// <typeparam name="TMat">The source materialized value type.</typeparam>
         /// <param name="flow">The source to split into substreams.</param>

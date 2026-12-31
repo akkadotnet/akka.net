@@ -1413,6 +1413,9 @@ namespace Akka.Streams.Dsl
         /// </para>
         /// See <seealso cref="GroupBy{TIn, TOut, TMat, TKey}(Flow{TIn, TOut, TMat}, int, Func{TOut, TKey}, bool)"/>
         /// </summary> 
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to merge the substreams back into a <see cref="Flow{TIn,TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TIn">The flow input element type.</typeparam>
         /// <typeparam name="TOut">The flow output element type distributed to keyed substreams.</typeparam>
         /// <typeparam name="TMat">The flow materialized value type.</typeparam>
@@ -1436,6 +1439,9 @@ namespace Akka.Streams.Dsl
         /// </para>
         /// See <seealso cref="GroupBy{TIn, TOut, TMat, TKey}(Flow{TIn, TOut, TMat}, int, Func{TOut, TKey}, bool)"/>
         /// </summary> 
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to merge the substreams back into a <see cref="Flow{TIn,TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TIn">The flow input element type.</typeparam>
         /// <typeparam name="TOut">The flow output element type distributed to keyed substreams.</typeparam>
         /// <typeparam name="TMat">The flow materialized value type.</typeparam>
@@ -1514,6 +1520,9 @@ namespace Akka.Streams.Dsl
         /// emits them to a stream of output streams, always beginning a new one with
         /// the current element if the given predicate returns true for it.
         /// </summary>
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to merge the substreams back into a <see cref="Flow{TIn,TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TIn">The flow input element type.</typeparam>
         /// <typeparam name="TOut">The flow output element type distributed among substreams.</typeparam>
         /// <typeparam name="TMat">The flow materialized value type.</typeparam>
@@ -1583,6 +1592,9 @@ namespace Akka.Streams.Dsl
         /// emits them to a stream of output streams. It *ends* the current substream when the
         /// predicate is true.
         /// </summary>
+        /// <remarks>
+        /// Use <see cref="SubFlowOperations.MergeToFlow{TIn,TOut,TMat}"/> to merge the substreams back into a <see cref="Flow{TIn,TOut,TMat}"/>.
+        /// </remarks>
         /// <typeparam name="TIn">The flow input element type.</typeparam>
         /// <typeparam name="TOut">The flow output element type distributed among substreams.</typeparam>
         /// <typeparam name="TMat">The flow materialized value type.</typeparam>
