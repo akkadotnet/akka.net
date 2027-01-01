@@ -170,7 +170,7 @@ namespace Akka.DistributedData
         /// <returns>A task that completes with the key identifiers currently stored in the local replicator; deleted keys are omitted.</returns>
         public async Task<IImmutableSet<string>> GetKeysAsync(CancellationToken cancellation = default (CancellationToken))
         {
-            var response = await Replicator.Ask(Dsl.GetKeyIds, cancellation);
+            var response = await Replicator.Ask(Dsl.GetKeyIds, timeout: null, cancellationToken: cancellation);
             switch (response)
             {
                 case GetKeysIdsResult success:

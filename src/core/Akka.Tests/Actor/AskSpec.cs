@@ -9,6 +9,7 @@ using Akka.TestKit;
 using Xunit;
 using Akka.Actor;
 using Akka.Actor.Dsl;
+using Akka.Configuration;
 using System;
 using System.Linq;
 using System.Threading;
@@ -254,20 +255,33 @@ namespace Akka.Tests.Actor
         }
 
         [Fact]
+        public void Ask_should_wait_indefinitely_by_default()
+        {
+            var settings = new Settings(null, ConfigurationFactory.Default());
+            Assert.Equal(Timeout.InfiniteTimeSpan, settings.AskTimeout);
+        }
+
+        [Fact]
         public async Task Token_only_asks_should_ignore_the_configured_timeout()
         {
-            var actor = Sys.ActorOf<SomeActor>();
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var typed = actor.Ask<string>("cancel", cts.Token);
-            var untyped = actor.Ask("cancel", cts.Token);
+            var target = CreateTestProbe();
+            using var cts = new CancellationTokenSource();
+            var lateReply = target.Ref.Ask<string>("late", CancellationToken.None);
+            await target.ExpectMsgAsync("late");
+            var typed = target.Ref.Ask<string>("typed", cts.Token);
+            var untyped = target.Ref.Ask("untyped", cts.Token);
+            var combined = target.Ref.Ask<string>("both", timeout: null, cancellationToken: cts.Token);
 
-            await Assert.ThrowsAsync<AskTimeoutException>(() =>
-                actor.Ask<string>("cancel", timeout: null, cancellationToken: cts.Token));
+            // Leave time for the configured deadline to pass before cancelling or replying.
+            cts.CancelAfter(Sys.Settings.AskTimeout + TimeSpan.FromSeconds(1));
+            var limit = TimeSpan.FromSeconds(10);
+            await Assert.ThrowsAsync<AskTimeoutException>(() => combined.WaitAsync(limit));
+            await Assert.ThrowsAsync<TaskCanceledException>(() => typed.WaitAsync(limit));
+            await Assert.ThrowsAsync<TaskCanceledException>(() => untyped.WaitAsync(limit));
 
-            cts.Cancel();
-            await Assert.ThrowsAsync<TaskCanceledException>(() => typed);
-            await Assert.ThrowsAsync<TaskCanceledException>(() => untyped);
-            await Are_Temp_Actors_Removed(actor);
+            target.Reply("answer");
+            Assert.Equal("answer", await lateReply.WaitAsync(limit));
+            await Are_Temp_Actors_Removed(target.Ref);
         }
 
         [Fact]

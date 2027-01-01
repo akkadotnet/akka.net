@@ -409,6 +409,8 @@ catch (Exception e)
 
 `Ask(message, token)` waits for a reply or cancellation and ignores the configured timeout. To use both, call `Ask(message, timeout: null, cancellationToken: token)`. Cancelling the wait leaves the recipient free to finish processing the message.
 
+Without a reply, a finite timeout, or cancellation, the task and its temporary actor can remain pending indefinitely.
+
 For more information on Tasks, check out the [MSDN documentation](https://msdn.microsoft.com/en-us/library/dd537609(v=vs.110).aspx).
 
 > [!WARNING]

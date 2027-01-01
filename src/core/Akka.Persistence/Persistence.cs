@@ -280,7 +280,8 @@ namespace Akka.Persistence
             timeoutCts.CancelAfter(Settings.AskTimeout);
             
             var pluginRef = JournalFor(journalPluginId);
-            var r = await pluginRef.Ask<JournalHealthCheckResponse>(new CheckJournalHealth(timeoutCts.Token), timeoutCts.Token);
+            var r = await pluginRef.Ask<JournalHealthCheckResponse>(new CheckJournalHealth(timeoutCts.Token),
+                timeout: null, cancellationToken: timeoutCts.Token);
             return r.Result;
         }
 
@@ -297,7 +298,8 @@ namespace Akka.Persistence
             timeoutCts.CancelAfter(Settings.AskTimeout);
             
             var pluginRef = SnapshotStoreFor(snapshotStorePluginId);
-            var r = await pluginRef.Ask<SnapshotStoreHealthCheckResponse>(new CheckSnapshotStoreHealth(timeoutCts.Token), timeoutCts.Token);
+            var r = await pluginRef.Ask<SnapshotStoreHealthCheckResponse>(new CheckSnapshotStoreHealth(timeoutCts.Token),
+                timeout: null, cancellationToken: timeoutCts.Token);
             return r.Result;
         }
 

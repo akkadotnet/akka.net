@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Akka.Actor;
 using Akka.Actor.Internal;
 using Akka.Configuration;
@@ -100,6 +101,7 @@ namespace Akka.Persistence.Tests
         #endregion
 
         private static readonly string SpecConfig = @"
+            akka.actor.ask-timeout = 500ms
             akka.persistence.journal {
                 test1 {
                     class = ""Akka.Persistence.Tests.PersistenceConfigSpec+TestJournal, Akka.Persistence.Tests""
@@ -133,6 +135,22 @@ namespace Akka.Persistence.Tests
 
         public PersistenceConfigSpec(ITestOutputHelper output) : base(SpecConfig, output)
         {
+        }
+
+        [Fact]
+        public async Task Health_checks_should_honor_the_configured_ask_timeout_when_plugins_are_unavailable()
+        {
+            const string journal = "akka.persistence.journal.test1";
+            const string snapshots = "akka.persistence.snapshot-store.test1";
+            var persistence = Persistence.Instance.Apply(Sys);
+            await persistence.JournalFor(journal).GracefulStop(RemainingOrDefault);
+            await persistence.SnapshotStoreFor(snapshots).GracefulStop(RemainingOrDefault);
+
+            await Task.WhenAll(
+                Assert.ThrowsAsync<AskTimeoutException>(() =>
+                    persistence.CheckJournalHealthAsync(journal).WaitAsync(RemainingOrDefault)),
+                Assert.ThrowsAsync<AskTimeoutException>(() =>
+                    persistence.CheckSnapshotStoreHealthAsync(snapshots).WaitAsync(RemainingOrDefault)));
         }
 
         /// <summary>
