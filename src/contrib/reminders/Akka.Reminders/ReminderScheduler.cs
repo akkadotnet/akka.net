@@ -131,9 +131,16 @@ public sealed record ReminderSettings
 /// </summary>
 internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
 {
+    private readonly IReadOnlyDictionary<string, IActorRef>? _forwarding;
+
     public ReminderScheduler(ReminderSettings settings, IShardRegionResolver shardRegionResolver,
         IReminderStorage storage, ITimeProvider timeProvider)
+        : this(settings, shardRegionResolver, storage, timeProvider, null) { }
+
+    public ReminderScheduler(ReminderSettings settings, IShardRegionResolver shardRegionResolver,
+        IReminderStorage storage, ITimeProvider timeProvider, IReadOnlyDictionary<string, IActorRef>? forwarding)
     {
+        _forwarding = forwarding;
         settings.Validate();
         Settings = settings;
         ShardRegionResolver = shardRegionResolver;
@@ -660,6 +667,14 @@ internal sealed class ReminderScheduler : UntypedActor, IWithTimers, IWithStash
     /// </summary>
     private void Scheduling(object message)
     {
+        // Older clients and registry lookups address the default singleton directly.
+        if (_forwarding != null && message is IReminderCommand or IReminderQuery
+            && _forwarding.TryGetValue(((IReminderProtocol)message).Entity.ShardRegionName, out var proxy))
+        {
+            proxy.Forward(message);
+            return;
+        }
+
         switch (message)
         {
             case FetchReminders:

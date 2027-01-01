@@ -12,8 +12,11 @@ namespace Akka.Reminders.Sql;
 /// <summary>
 /// Compatibility wrapper for SQL storage providers.
 /// </summary>
-public sealed class SqlReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage
+public sealed class SqlReminderStorage : IConditionalReminderMutationStorage, IConditionalReminderRetryStorage, IReminderRetryPolicyStorage, IReminderKeyLimitStorage, IScopedReminderStorage
 {
+    void IScopedReminderStorage.ConfigureScope(string? scope, IReadOnlyCollection<string> shardRegions)
+        => ((IScopedReminderStorage)_storage).ConfigureScope(scope, shardRegions);
+
     private readonly IReminderStorage _storage;
 
     public SqlReminderStorage(SqlReminderStorageSettings settings, ActorSystem system)

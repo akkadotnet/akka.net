@@ -369,8 +369,8 @@ public abstract class GoldenDatabaseReadSpecs : Akka.Hosting.TestKit.TestKit
         problems.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "Should_AddRetryPolicyWithBoundedDefaultsAndKeepEveryRow_When_StorageInitializes")]
-    public async Task Should_AddRetryPolicyWithBoundedDefaultsAndKeepEveryRow_When_StorageInitializes()
+    [Fact(DisplayName = "Should_AddRetryPolicyAndDefaultScopeAndKeepEveryRow_When_StorageInitializes")]
+    public async Task Should_AddRetryPolicyAndDefaultScopeAndKeepEveryRow_When_StorageInitializes()
     {
         var ct = TestContext.Current.CancellationToken;
         using var db = GoldenTempDatabase.Create(_provider);
@@ -380,21 +380,23 @@ public abstract class GoldenDatabaseReadSpecs : Akka.Hosting.TestKit.TestKit
 
         schemaBefore.Columns.Should().Equal(ExpectedColumns, "1.5.73 wrote this schema");
 
-        // Auto-initialization adds the retry-policy column to the released schema.
+        // Exercise both additive migrations against the released schema.
         var storage = OpenStorage(db);
         await storage.GetRemindersOverviewAsync(DateTimeOffset.UtcNow, ct);
         await storage.ExpireRemindersAsync(DateTimeOffset.UtcNow, ct);
 
         var schemaAfter = await ReadSchemaAsync(db.ConnectionString, ct);
-        schemaAfter.Columns.Should().Equal(schemaBefore.Columns.Append("retry_policy"), "only the retry-policy column is added");
+        schemaAfter.Columns.Should().Equal(schemaBefore.Columns.Append("retry_policy").Append("scope"));
         await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection(db.ConnectionString))
         {
             await connection.OpenAsync(ct);
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT COUNT(*) FROM scheduled_reminders WHERE retry_policy <> 0 OR retry_policy IS NULL";
             Convert.ToInt64(await command.ExecuteScalarAsync(ct)).Should().Be(0, "all existing rows keep the configured attempt limit");
+            command.CommandText = "SELECT COUNT(*) FROM scheduled_reminders WHERE scope IS NULL OR scope <> 'default'";
+            Convert.ToInt64(await command.ExecuteScalarAsync(ct)).Should().Be(0, "existing rows belong to the default scheduler");
         }
-        schemaAfter.Indexes.Should().BeEquivalentTo(schemaBefore.Indexes, "no index is added, dropped or renamed");
+        schemaAfter.Indexes.Should().BeEquivalentTo(schemaBefore.Indexes.Append("ix_scheduled_reminders_scope_due"));
 
         var after = (await GoldenRawRows.ReadAsync(db.ConnectionString, ct)).Select(Snapshot).ToList();
         after.Should().Equal(before, "initializing the storage must not lose or rewrite a row");

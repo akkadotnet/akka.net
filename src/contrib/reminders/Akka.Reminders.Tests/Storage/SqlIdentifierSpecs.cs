@@ -1,5 +1,9 @@
+#nullable enable
+
 using System.Data.Common;
 using Akka.Actor;
+using Akka.Reminders.MySql;
+using Akka.Reminders.MySql.Configuration;
 using Akka.Reminders.PostgreSql;
 using Akka.Reminders.PostgreSql.Configuration;
 using Akka.Reminders.Sqlite;
@@ -10,8 +14,10 @@ using Akka.Reminders.Storage;
 using DotNet.Testcontainers.Containers;
 using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
+using MySqlConnector;
 using Npgsql;
 using Testcontainers.MsSql;
+using Testcontainers.MySql;
 using Testcontainers.PostgreSql;
 
 namespace Akka.Reminders.Tests.Storage;
@@ -52,7 +58,9 @@ public sealed partial class SqlIdentifierSpecs
 
                 var storage = CreateStorage(provider, connectionString, system, schema, table);
                 Assert.Empty(await storage.GetRemindersForEntityAsync(new ReminderEntity("test", "entity"), ct: ct));
-                Assert.Equal(legacyIndexes, await ReadIndexNamesAsync(connection, provider, catalogSchema, table, ct));
+                var upgradedIndexes = await ReadIndexNamesAsync(connection, provider, catalogSchema, table, ct);
+                Assert.Empty(legacyIndexes.Except(upgradedIndexes));
+                Assert.Single(upgradedIndexes.Except(legacyIndexes));
 
                 // Also compare fresh installs, since SQL Server skips index creation for existing tables.
                 var tableReference = provider switch
@@ -66,7 +74,7 @@ public sealed partial class SqlIdentifierSpecs
 
                 var fresh = CreateStorage(provider, connectionString, system, schema, table);
                 Assert.Empty(await fresh.GetRemindersForEntityAsync(new ReminderEntity("test", "entity"), ct: ct));
-                Assert.Equal(legacyIndexes, await ReadIndexNamesAsync(connection, provider, catalogSchema, table, ct));
+                Assert.Equal(upgradedIndexes, await ReadIndexNamesAsync(connection, provider, catalogSchema, table, ct));
             }
         }, TestContext.Current.CancellationToken);
     }
@@ -113,16 +121,17 @@ public sealed partial class SqlIdentifierSpecs
         }, TestContext.Current.CancellationToken);
     }
 
-    private static IReminderStorage CreateStorage(
+    internal static IReminderStorage CreateStorage(
         string provider, string connectionString, ActorSystem system, string? schema, string table, bool autoInitialize = true)
         => provider switch
         {
+            "MySql" => new MySqlReminderStorage(MySqlReminderStorageSettings.Create(connectionString, table, autoInitialize), system),
             "PostgreSql" => new PostgreSqlReminderStorage(PostgreSqlReminderStorageSettings.Create(connectionString, schema, table, autoInitialize), system),
             "SqlServer" => new SqlServerReminderStorage(SqlServerReminderStorageSettings.Create(connectionString, schema, table, autoInitialize), system),
             _ => new SqliteReminderStorage(SqliteReminderStorageSettings.Create(connectionString, table, autoInitialize), system)
         };
 
-    private static async Task WithDatabaseAsync(string provider, Func<DbConnection, ActorSystem, CancellationToken, Task> test, CancellationToken ct)
+    internal static async Task WithDatabaseAsync(string provider, Func<DbConnection, ActorSystem, CancellationToken, Task> test, CancellationToken ct)
     {
         var directory = Directory.CreateTempSubdirectory("reminder-identifiers-");
         var system = ActorSystem.Create("reminder-identifiers");
@@ -131,6 +140,7 @@ public sealed partial class SqlIdentifierSpecs
         {
             container = provider switch
             {
+                "MySql" => new MySqlBuilder("mysql:8.4").Build(),
                 "PostgreSql" => new PostgreSqlBuilder("postgres:16-alpine").Build(),
                 "SqlServer" => new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest").Build(),
                 _ => null
@@ -140,6 +150,7 @@ public sealed partial class SqlIdentifierSpecs
 
             await using DbConnection connection = container switch
             {
+                MySqlContainer mysql => new MySqlConnection(mysql.GetConnectionString()),
                 PostgreSqlContainer pg => new NpgsqlConnection(pg.GetConnectionString()),
                 MsSqlContainer sql => new SqlConnection(sql.GetConnectionString()),
                 _ => new SqliteConnection($"Data Source={Path.Combine(directory.FullName, "reminders.db")};Pooling=False")

@@ -14,6 +14,49 @@ namespace Akka.Reminders.Tests.Storage;
 
 public sealed class SqlSharedSpecs
 {
+    [Theory(DisplayName = "Scoped queries bind only the persisted role with the marker expected by the driver")]
+    [InlineData(true, "Scope")]
+    [InlineData(false, "@Scope")]
+    public void Should_BindOnlyScope_When_PollingMultipleRegions(bool bindWithoutPrefix, string scopeName)
+    {
+        string[] regions = ["invoices", "payments"];
+        var named = new SqlSchedulerScope("billing", regions, bindWithoutPrefix: bindWithoutPrefix);
+        Assert.Equal("scope = @Scope AND ", named.Predicate);
+        using var billing = new SqliteCommand();
+        named.Bind(billing);
+        var parameter = Assert.Single(billing.Parameters.Cast<SqliteParameter>());
+        Assert.Equal(scopeName, parameter.ParameterName);
+        Assert.Equal("billing", parameter.Value);
+
+        var fallback = new SqlSchedulerScope(null, regions, bindWithoutPrefix: bindWithoutPrefix);
+        Assert.Equal("scope = 'default' AND ", fallback.Predicate);
+        using var defaults = new SqliteCommand();
+        fallback.Bind(defaults);
+        Assert.Empty(defaults.Parameters);
+    }
+
+    [Fact(DisplayName = "MySQL only requests the scoped due index on upgraded tables")]
+    public void Should_HintScopedIndex_When_PollingMigratedMySqlTables()
+    {
+        var dialect = new MySqlDialect("custom_reminders");
+        string[] Queries(SqlSchedulerScope? scope) =>
+        [
+            dialect.GetSelectDueRemindersSql(100, scope),
+            dialect.GetOverviewAggregateSql(scope),
+            dialect.GetNextReminderTimeSql(scope)
+        ];
+
+        Assert.All(Queries(null), sql => Assert.DoesNotContain("ix_scope_due", sql));
+        foreach (var scope in new[] { new SqlSchedulerScope(null, []), new SqlSchedulerScope("billing", ["invoices"]) })
+        {
+            Assert.All(Queries(scope), sql =>
+            {
+                Assert.Contains("/*+ INDEX(r ix_scope_due) */", sql);
+                Assert.Contains("FROM `custom_reminders` AS r", sql);
+            });
+        }
+    }
+
     [Fact(DisplayName = "Should_BoundEntityQueries_When_ListingAPage")]
     public void Should_BoundEntityQueries_When_ListingAPage()
     {

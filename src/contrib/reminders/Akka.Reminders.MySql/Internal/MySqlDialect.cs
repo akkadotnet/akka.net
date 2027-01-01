@@ -13,6 +13,8 @@ internal sealed class MySqlDialect
     private readonly string _rowAlias;
     private readonly BatchSql _upserts;
     private readonly BatchSql _inserts;
+    private readonly BatchSql _scopedUpserts;
+    private readonly BatchSql _scopedInserts;
     private readonly BatchSql _retries;
     private readonly BatchSql _completions;
     private readonly BatchSql _activeCompletions;
@@ -26,6 +28,8 @@ internal sealed class MySqlDialect
         _rowAlias = tableName.Equals("incoming", StringComparison.OrdinalIgnoreCase) ? "incoming_row" : "incoming";
         _upserts = new BatchSql((sql, count) => BuildBatchUpsertRemindersSql(sql, count, insertIfAbsent: false));
         _inserts = new BatchSql((sql, count) => BuildBatchUpsertRemindersSql(sql, count, insertIfAbsent: true));
+        _scopedUpserts = new BatchSql((sql, count) => BuildBatchUpsertRemindersSql(sql, count, insertIfAbsent: false, scoped: true));
+        _scopedInserts = new BatchSql((sql, count) => BuildBatchUpsertRemindersSql(sql, count, insertIfAbsent: true, scoped: true));
         _retries = new BatchSql(BuildBatchConditionalRetriesSql);
         _completions = new BatchSql((sql, count) => BuildBatchMarkCompletedSql(sql, count, activeOnly: false));
         _activeCompletions = new BatchSql((sql, count) => BuildBatchMarkCompletedSql(sql, count, activeOnly: true));
@@ -50,6 +54,7 @@ internal sealed class MySqlDialect
                 payload LONGBLOB NOT NULL,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
                 retry_policy INTEGER NOT NULL DEFAULT 0,
+                scope VARCHAR(255) NOT NULL DEFAULT 'default',
                 last_failure_reason TEXT NULL,
                 max_delivery_window_ticks BIGINT NULL,
                 delivery_deadline_utc BIGINT NULL,
@@ -60,6 +65,7 @@ internal sealed class MySqlDialect
                 ack_deadline_utc BIGINT NULL,
                 id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 UNIQUE KEY occurrence (shard_region_name, entity_id, reminder_key, due_time_utc),
+                INDEX ix_scope_due (scope, is_completed, completion_status, when_utc),
                 INDEX ix_due (is_completed, completion_status, when_utc),
                 INDEX ix_cleanup (is_completed, completed_at_utc),
                 INDEX ix_awaiting_ack (is_completed, completion_status, ack_deadline_utc)
@@ -67,10 +73,12 @@ internal sealed class MySqlDialect
             """;
     }
 
-    public string GetBatchUpsertRemindersSql(int count, bool insertIfAbsent = false)
-        => (insertIfAbsent ? _inserts : _upserts).Get(count);
+    public string GetBatchUpsertRemindersSql(int count, bool insertIfAbsent = false, bool scoped = false)
+        => scoped
+            ? (insertIfAbsent ? _scopedInserts : _scopedUpserts).Get(count)
+            : (insertIfAbsent ? _inserts : _upserts).Get(count);
 
-    private string BuildBatchUpsertRemindersSql(StringBuilder sql, int count, bool insertIfAbsent)
+    private string BuildBatchUpsertRemindersSql(StringBuilder sql, int count, bool insertIfAbsent, bool scoped = false)
     {
         // Approximate character counts for the fixed SQL and each parameterized row.
         sql.EnsureCapacity(1120 + count * 310);
@@ -79,7 +87,7 @@ internal sealed class MySqlDialect
                 (shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
                  serializer_id, manifest, payload, attempt_count, retry_policy, last_failure_reason,
                  max_delivery_window_ticks, delivery_deadline_utc,
-                 is_completed, completed_at_utc, completion_status, delivered_at_utc, ack_deadline_utc)
+                 is_completed, completed_at_utc, completion_status, delivered_at_utc, ack_deadline_utc{(scoped ? ", scope" : "")})
             VALUES
             """);
         for (var i = 0; i < count; i++)
@@ -91,7 +99,7 @@ internal sealed class MySqlDialect
                 (@{Occurrence.Region[i]}, @{Occurrence.EntityId[i]}, @{Occurrence.Key[i]}, @{Upsert.WhenUtc[i]},
                  @{Occurrence.Due[i]}, @{Upsert.RepeatIntervalTicks[i]}, @{Upsert.SerializerId[i]}, @{Upsert.Manifest[i]},
                  @{Upsert.Payload[i]}, @{Upsert.AttemptCount[i]}, @{Upsert.RetryPolicy[i]}, @{Upsert.LastFailureReason[i]},
-                 @{Upsert.MaxDeliveryWindowTicks[i]}, @{Upsert.DeliveryDeadlineUtc[i]}, FALSE, NULL, 'Pending', NULL, NULL)
+                 @{Upsert.MaxDeliveryWindowTicks[i]}, @{Upsert.DeliveryDeadlineUtc[i]}, FALSE, NULL, 'Pending', NULL, NULL{(scoped ? ", @Scope" : "")})
                 """);
         }
 
@@ -119,17 +127,22 @@ internal sealed class MySqlDialect
             """).ToString();
     }
 
-    public string GetSelectDueRemindersSql(int maxCount)
+    // MySQL can prefer ix_due for ordered reads and walk another scheduler's entire backlog.
+    // Use a fixed alias so a configured table name never appears inside an optimizer hint.
+    private static string DueIndexHint(SqlSchedulerScope? scope) =>
+        scope == null ? "" : "/*+ INDEX(r ix_scope_due) */ ";
+
+    public string GetSelectDueRemindersSql(int maxCount, SqlSchedulerScope? scope = null)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
 
         return $"""
-            SELECT shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
+            SELECT {DueIndexHint(scope)}shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
                    serializer_id, manifest, payload, attempt_count, retry_policy, last_failure_reason,
                    max_delivery_window_ticks, delivery_deadline_utc
-            FROM {Table}
-            WHERE is_completed = FALSE
+            FROM {Table} AS r
+            WHERE {scope?.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND when_utc <= @UntilDeadline
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL)
@@ -178,7 +191,7 @@ internal sealed class MySqlDialect
             """).ToString();
     }
 
-    public string GetExpireRemindersSql()
+    public string GetExpireRemindersSql(SqlSchedulerScope? scope = null)
     {
         return $"""
             UPDATE {Table}
@@ -187,39 +200,39 @@ internal sealed class MySqlDialect
                 completion_status = 'Expired',
                 delivered_at_utc = NULL,
                 ack_deadline_utc = NULL
-            WHERE is_completed = FALSE
+            WHERE {scope?.Predicate}is_completed = FALSE
               AND delivery_deadline_utc IS NOT NULL
               AND delivery_deadline_utc <= @Now
               AND (completion_status <> 'Pending' OR repeat_interval_ticks IS NULL);
             """;
     }
 
-    public string GetCleanupSql()
+    public string GetCleanupSql(SqlSchedulerScope? scope = null)
     {
         return $"""
             DELETE FROM {Table}
-            WHERE is_completed = TRUE
+            WHERE {scope?.Predicate}is_completed = TRUE
               AND completed_at_utc < @OlderThan;
             """;
     }
 
-    public string GetOverviewAggregateSql()
+    public string GetOverviewAggregateSql(SqlSchedulerScope? scope = null)
     {
         return $"""
-            SELECT COUNT(*) AS total_count, MIN(when_utc) AS next_when_utc
-            FROM {Table}
-            WHERE is_completed = FALSE
+            SELECT {DueIndexHint(scope)}COUNT(*) AS total_count, MIN(when_utc) AS next_when_utc
+            FROM {Table} AS r
+            WHERE {scope?.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL);
             """;
     }
 
-    public string GetNextReminderTimeSql()
+    public string GetNextReminderTimeSql(SqlSchedulerScope? scope = null)
     {
         return $"""
-            SELECT when_utc
-            FROM {Table}
-            WHERE is_completed = FALSE
+            SELECT {DueIndexHint(scope)}when_utc
+            FROM {Table} AS r
+            WHERE {scope?.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL)
             ORDER BY when_utc ASC
@@ -290,7 +303,7 @@ internal sealed class MySqlDialect
             """).ToString();
     }
 
-    public string GetTimedOutAckRemindersSql(int maxCount)
+    public string GetTimedOutAckRemindersSql(int maxCount, SqlSchedulerScope? scope = null)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
@@ -300,7 +313,7 @@ internal sealed class MySqlDialect
                    serializer_id, manifest, payload, attempt_count, retry_policy, last_failure_reason,
                    max_delivery_window_ticks, delivery_deadline_utc, ack_deadline_utc
             FROM {Table}
-            WHERE completion_status = 'AwaitingAck'
+            WHERE {scope?.Predicate}completion_status = 'AwaitingAck'
               AND is_completed = FALSE
               AND ack_deadline_utc <= @Now
             ORDER BY ack_deadline_utc ASC

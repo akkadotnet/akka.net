@@ -16,6 +16,8 @@ internal sealed class PostgreSqlDialect
     private const string InitialState = ", FALSE, NULL, 'Pending', NULL, NULL";
     private static readonly BatchSql Upserts = BatchSql.UpsertRows(true, InitialState, bindWithoutPrefix: true);
     private static readonly BatchSql LegacyUpserts = BatchSql.UpsertRows(false, InitialState, bindWithoutPrefix: true);
+    private static readonly BatchSql ScopedUpserts = BatchSql.UpsertRows(true, InitialState + ", @Scope", bindWithoutPrefix: true);
+    private static readonly BatchSql LegacyScopedUpserts = BatchSql.UpsertRows(false, InitialState + ", @Scope", bindWithoutPrefix: true);
     private static readonly BatchSql Retries = BatchSql.Rows(static (sql, i) =>
     {
         sql.Append($"(@{Occurrence.Region[i]}, @{Occurrence.EntityId[i]}, @{Occurrence.Key[i]}, @{Occurrence.Due[i]}, ");
@@ -78,6 +80,7 @@ internal sealed class PostgreSqlDialect
                 payload BYTEA NOT NULL,
                 attempt_count INTEGER NOT NULL DEFAULT 0,
                 retry_policy INTEGER NOT NULL DEFAULT 0,
+                scope VARCHAR(255) NOT NULL DEFAULT 'default',
                 last_failure_reason TEXT NULL,
                 max_delivery_window_ticks BIGINT NULL,
                 delivery_deadline_utc TIMESTAMP WITH TIME ZONE NULL,
@@ -91,6 +94,12 @@ internal sealed class PostgreSqlDialect
             );
 
             ALTER TABLE {fullTableName} ADD COLUMN IF NOT EXISTS retry_policy INTEGER NOT NULL DEFAULT 0;
+
+            ALTER TABLE {fullTableName} ADD COLUMN IF NOT EXISTS scope VARCHAR(255) NOT NULL DEFAULT 'default';
+
+            CREATE INDEX IF NOT EXISTS {QuoteDerivedIdentifier($"ix_{tableName}_scope_due")}
+            ON {fullTableName} (scope, when_utc)
+            WHERE is_completed = FALSE AND completion_status = 'Pending';
 
             CREATE INDEX IF NOT EXISTS {QuoteDerivedIdentifier($"ix_{tableName}_due_reminders")}
             ON {fullTableName} (when_utc, shard_region_name, entity_id)
@@ -106,11 +115,13 @@ internal sealed class PostgreSqlDialect
             """;
     }
 
-    public string GetBatchUpsertRemindersSql(string schemaName, string tableName, int count, bool insertIfAbsent = false, bool includeRetryPolicy = true)
+    public string GetBatchUpsertRemindersSql(string schemaName, string tableName, int count, bool insertIfAbsent = false, bool includeRetryPolicy = true, bool scoped = false)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
         var retryPolicyColumn = includeRetryPolicy ? "retry_policy, " : "";
-        var values = (includeRetryPolicy ? Upserts : LegacyUpserts).Get(count);
+        var values = scoped
+            ? (includeRetryPolicy ? ScopedUpserts : LegacyScopedUpserts).Get(count)
+            : (includeRetryPolicy ? Upserts : LegacyUpserts).Get(count);
 
         var onConflict = insertIfAbsent ? "DO NOTHING" : $"""
             DO UPDATE SET
@@ -136,7 +147,7 @@ internal sealed class PostgreSqlDialect
                 (shard_region_name, entity_id, reminder_key, when_utc, due_time_utc, repeat_interval_ticks,
                  serializer_id, manifest, payload, attempt_count, {retryPolicyColumn}last_failure_reason,
                  max_delivery_window_ticks, delivery_deadline_utc,
-                 is_completed, completed_at_utc, completion_status, delivered_at_utc, ack_deadline_utc)
+                 is_completed, completed_at_utc, completion_status, delivered_at_utc, ack_deadline_utc{(scoped ? ", scope" : "")})
             VALUES
                 {values}
             ON CONFLICT (shard_region_name, entity_id, reminder_key, due_time_utc)
@@ -144,7 +155,7 @@ internal sealed class PostgreSqlDialect
             """;
     }
 
-    public string GetSelectDueRemindersSql(string schemaName, string tableName, int maxCount, bool includeRetryPolicy = true)
+    public string GetSelectDueRemindersSql(string schemaName, string tableName, int maxCount, bool includeRetryPolicy = true, SqlSchedulerScope? scope = null)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
@@ -157,7 +168,7 @@ internal sealed class PostgreSqlDialect
                    serializer_id, manifest, payload, attempt_count, {retryPolicyColumn}last_failure_reason,
                    max_delivery_window_ticks, delivery_deadline_utc
             FROM {fullTableName}
-            WHERE is_completed = FALSE
+            WHERE {scope?.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND when_utc <= @UntilDeadline
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL)
@@ -214,7 +225,7 @@ internal sealed class PostgreSqlDialect
             """;
     }
 
-    public string GetExpireRemindersSql(string schemaName, string tableName)
+    public string GetExpireRemindersSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
@@ -225,45 +236,45 @@ internal sealed class PostgreSqlDialect
                 completion_status = 'Expired',
                 delivered_at_utc = NULL,
                 ack_deadline_utc = NULL
-            WHERE is_completed = FALSE
+            WHERE {scope?.Predicate}is_completed = FALSE
               AND delivery_deadline_utc IS NOT NULL
               AND delivery_deadline_utc <= @Now
               AND (completion_status <> 'Pending' OR repeat_interval_ticks IS NULL);
             """;
     }
 
-    public string GetCleanupSql(string schemaName, string tableName)
+    public string GetCleanupSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
         return $"""
             DELETE FROM {fullTableName}
-            WHERE is_completed = TRUE
+            WHERE {scope?.Predicate}is_completed = TRUE
               AND completed_at_utc < @OlderThan;
             """;
     }
 
-    public string GetOverviewAggregateSql(string schemaName, string tableName)
+    public string GetOverviewAggregateSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
         return $"""
             SELECT COUNT(*) AS total_count, MIN(when_utc) AS next_when_utc
             FROM {fullTableName}
-            WHERE is_completed = FALSE
+            WHERE {scope?.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL);
             """;
     }
 
-    public string GetNextReminderTimeSql(string schemaName, string tableName)
+    public string GetNextReminderTimeSql(string schemaName, string tableName, SqlSchedulerScope? scope = null)
     {
         var fullTableName = QualifyTableName(schemaName, tableName);
 
         return $"""
             SELECT when_utc
             FROM {fullTableName}
-            WHERE is_completed = FALSE
+            WHERE {scope?.Predicate}is_completed = FALSE
               AND completion_status = 'Pending'
               AND (delivery_deadline_utc IS NULL OR delivery_deadline_utc > @Now OR repeat_interval_ticks IS NOT NULL)
             ORDER BY when_utc ASC
@@ -348,7 +359,7 @@ internal sealed class PostgreSqlDialect
             """;
     }
 
-    public string GetTimedOutAckRemindersSql(string schemaName, string tableName, int maxCount, bool includeRetryPolicy = true)
+    public string GetTimedOutAckRemindersSql(string schemaName, string tableName, int maxCount, bool includeRetryPolicy = true, SqlSchedulerScope? scope = null)
     {
         if (maxCount < 1)
             throw new ArgumentOutOfRangeException(nameof(maxCount), "maxCount must be greater than or equal to 1.");
@@ -361,7 +372,7 @@ internal sealed class PostgreSqlDialect
                    serializer_id, manifest, payload, attempt_count, {retryPolicyColumn}last_failure_reason,
                    max_delivery_window_ticks, delivery_deadline_utc, ack_deadline_utc
             FROM {fullTableName}
-            WHERE completion_status = 'AwaitingAck'
+            WHERE {scope?.Predicate}completion_status = 'AwaitingAck'
               AND is_completed = FALSE
               AND ack_deadline_utc <= @Now
             ORDER BY ack_deadline_utc ASC

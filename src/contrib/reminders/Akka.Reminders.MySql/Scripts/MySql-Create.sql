@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS `scheduled_reminders` (
     payload LONGBLOB NOT NULL,
     attempt_count INTEGER NOT NULL DEFAULT 0,
     retry_policy INTEGER NOT NULL DEFAULT 0,
+    scope VARCHAR(255) NOT NULL DEFAULT 'default',
     last_failure_reason TEXT NULL,
     max_delivery_window_ticks BIGINT NULL,
     delivery_deadline_utc BIGINT NULL,
@@ -21,6 +22,7 @@ CREATE TABLE IF NOT EXISTS `scheduled_reminders` (
     ack_deadline_utc BIGINT NULL,
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     UNIQUE KEY occurrence (shard_region_name, entity_id, reminder_key, due_time_utc),
+    INDEX ix_scope_due (scope, is_completed, completion_status, when_utc),
     INDEX ix_due (is_completed, completion_status, when_utc),
     INDEX ix_cleanup (is_completed, completed_at_utc),
     INDEX ix_awaiting_ack (is_completed, completion_status, ack_deadline_utc)

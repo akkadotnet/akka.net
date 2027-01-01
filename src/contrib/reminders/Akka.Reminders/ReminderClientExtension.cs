@@ -1,3 +1,5 @@
+#nullable enable
+
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Hosting;
@@ -11,19 +13,24 @@ namespace Akka.Reminders;
 /// </summary>
 public sealed class ReminderClientExtension : IExtension
 {
-    private readonly ExtendedActorSystem _system;
+    private readonly IReadOnlyDictionary<string, IActorRef>? _proxiesByRegion;
     private readonly Lazy<IActorRef> _schedulerProxy;
 
     public ReminderClientExtension(ExtendedActorSystem system)
     {
-        _system = system;
+        var setup = system.Settings.Setup.Get<ReminderSchedulersSetup>();
+        if (setup.HasValue)
+        {
+            var routes = ReminderSchedulerRoutes.GetOrCreate(system, setup.Value);
+            _proxiesByRegion = routes.ByRegion;
+            _schedulerProxy = new Lazy<IActorRef>(routes.Default);
+            return;
+        }
 
-        // Lazy initialization of the scheduler proxy
-        // This allows the extension to be created before WithReminders() completes
-        // and provides a clear error message if WithReminders() was never called
+        // Single and local schedulers register their proxy during hosting startup.
         _schedulerProxy = new Lazy<IActorRef>(() =>
         {
-            var registry = ActorRegistry.For(_system);
+            var registry = ActorRegistry.For(system);
             if (!registry.TryGet<ReminderSchedulerProxy>(out var proxy))
             {
                 throw new ConfigurationException(
@@ -42,8 +49,14 @@ public sealed class ReminderClientExtension : IExtension
     /// <returns>A client instance bound to the specified entity.</returns>
     public IReminderClient CreateClient(ReminderEntity entity)
     {
-        // Proxy access is lazy - only fails here if WithReminders() wasn't called
-        return new ReminderClient(_schedulerProxy.Value, entity);
+        return new ReminderClient(ResolveProxy(entity), entity);
+    }
+
+    private IActorRef ResolveProxy(ReminderEntity entity)
+    {
+        return _proxiesByRegion != null && _proxiesByRegion.TryGetValue(entity.ShardRegionName, out var proxy)
+            ? proxy
+            : _schedulerProxy.Value;
     }
 
     /// <summary>
@@ -73,11 +86,11 @@ public sealed class ReminderClientExtension : IExtension
         TCommand command,
         CancellationToken ct,
         Func<string, TResponse> errorFactory,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null) where TCommand : IReminderProtocol
     {
         try
         {
-            var response = await _schedulerProxy.Value.Ask<TResponse>(
+            var response = await ResolveProxy(command.Entity).Ask<TResponse>(
                 command,
                 timeout ?? TimeSpan.FromSeconds(5),
                 ct);

@@ -36,9 +36,13 @@ internal readonly record struct ReminderPage(List<ScheduledReminder> Reminders, 
 
 internal sealed class ReminderReader<TValues>(Akka.Serialization.Serialization serialization, ILoggingAdapter log,
     Func<int, string> dueSql, Func<int, string> timedOutSql,
-    string aggregateSql, string nextTimeSql, Action<DbCommand, int> bindSkip, bool pascalCase = false)
+    Func<string> aggregateSql, Func<string> nextTimeSql, Action<DbCommand, int> bindSkip, bool pascalCase = false)
     where TValues : struct, IReminderValues
 {
+    // The available columns and scheduler scope are established on first storage use.
+    private readonly Lazy<string> _aggregateSql = new(aggregateSql);
+    private readonly Lazy<string> _nextTimeSql = new(nextTimeSql);
+
     internal async Task<ReminderPage> ReadBatchAsync(DbCommand command, ReminderScan scan, int maxCount,
         DateTimeOffset now, bool includeRetryPolicy, CancellationToken cancellationToken)
     {
@@ -116,16 +120,16 @@ internal sealed class ReminderReader<TValues>(Akka.Serialization.Serialization s
     internal async Task<PendingRemindersWithSummary> ReadRemainingAsync(DbCommand command, ReminderPage page,
         DateTimeOffset now, CancellationToken cancellationToken)
     {
-        // The scan reader has been disposed. Reuse its command and provider-specific @Now value.
-        command.Parameters.RemoveAt("@UntilDeadline");
-        command.CommandText = aggregateSql;
+        // Keep the scan parameters in place. Removing one before adding @Skip can invalidate
+        // the provider's name lookup for the remaining scope parameters.
+        command.CommandText = _aggregateSql.Value;
         var total = await command.ExecuteScalarAsync(cancellationToken);
         // A concurrent cancellation can reduce the count between the scan and the aggregate.
         var remaining = Math.Max(0L, Convert.ToInt64(total, System.Globalization.CultureInfo.InvariantCulture) - page.Consumed);
         var timeUntilNext = TimeSpan.MaxValue;
         if (remaining > 0)
         {
-            command.CommandText = nextTimeSql;
+            command.CommandText = _nextTimeSql.Value;
             bindSkip(command, page.Consumed);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken))
