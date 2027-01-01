@@ -16,6 +16,8 @@
   href: buffersandworkingwithrate.md
 - name: Dynamic stream handling
   href: stream-dynamic.md
+- name: Working with substreams
+  href: substreams.md
 - name: Custom stream processing
   href: custom-stream-processing.md
 - name: Integration
