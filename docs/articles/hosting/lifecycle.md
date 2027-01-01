@@ -113,7 +113,7 @@ Do the slow work asynchronously and deliver the result as a message:
 
 Akka.NET's default ask timeout (`akka.actor.ask-timeout`) is infinite. An `Ask` with no timeout and no cancellation token, awaited inside a `WithActors` or `AddStartup` delegate, waits forever if the reply never comes. `StartAsync` never returns, so the host never finishes starting, hosted services registered after `AddAkka` never start, and nothing is logged.
 
-Always pass a timeout to `Ask` during startup. With one, a missing reply becomes an `AskTimeoutException`, which `AkkaHostedService` logs before stopping the application. To give every `Ask` without an explicit timeout a default, call `WithActorAskTimeout(TimeSpan)` on the `AkkaConfigurationBuilder`.
+Always pass a timeout to `Ask` during startup. With one, a missing reply becomes an `AskTimeoutException`, which `AkkaHostedService` logs before stopping the application. To set a default for `Ask(message)`, call `WithActorAskTimeout(TimeSpan)` on the `AkkaConfigurationBuilder`. When passing a cancellation token, use `Ask(message, timeout: null, cancellationToken: token)` to apply that default too.
 
 ### Reading `ActorRef` Too Early
 

@@ -254,15 +254,19 @@ namespace Akka.Tests.Actor
         }
 
         [Fact]
-        public async Task Cancelled_ask_with_null_timeout_should_remove_temp_actor()
+        public async Task Token_only_asks_should_ignore_the_configured_timeout()
         {
             var actor = Sys.ActorOf<SomeActor>();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var typed = actor.Ask<string>("cancel", cts.Token);
+            var untyped = actor.Ask("cancel", cts.Token);
 
-            using (var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100)))
-            {
-                await Assert.ThrowsAsync<TaskCanceledException>(async () => await actor.Ask<string>("cancel", cts.Token));
-            }
+            await Assert.ThrowsAsync<AskTimeoutException>(() =>
+                actor.Ask<string>("cancel", timeout: null, cancellationToken: cts.Token));
 
+            cts.Cancel();
+            await Assert.ThrowsAsync<TaskCanceledException>(() => typed);
+            await Assert.ThrowsAsync<TaskCanceledException>(() => untyped);
             await Are_Temp_Actors_Removed(actor);
         }
 

@@ -9,7 +9,9 @@ Akka.NET v1.6 is in beta. Breaking changes are tracked in [`BREAKING_CHANGES_V1.
 
 ## Ask Timeout
 
-`Ask` without an explicit timeout now defaults to `5s` and fails with `AskTimeoutException` if no reply arrives. To restore the previous default, set `akka.actor.ask-timeout = infinite` or use `WithActorAskTimeout(Timeout.InfiniteTimeSpan)` in Akka.Hosting.
+`Ask(message)` uses `akka.actor.ask-timeout`. Its default is `infinite`, as in v1.5. If you relied on the five-second default in a v1.6 preview, set `akka.actor.ask-timeout = 5s` or use `WithActorAskTimeout(TimeSpan.FromSeconds(5))` in Akka.Hosting.
+
+`Ask(message, token)` now ignores the configured timeout. To keep both the configured timeout and caller cancellation, use `Ask(message, timeout: null, cancellationToken: token)`. If the token never cancels, including when you pass `CancellationToken.None`, a missing reply can leave a token-only call waiting indefinitely.
 
 ## Types Need a Serializer Binding
 
