@@ -165,7 +165,7 @@ function Get-ComparisonRows {
             if ($occupancy.Count -ne 2) { Stop-InvalidResult "Missing $direction recipient lane occupancy." }
             for ($index = 0; $index -lt 2; $index++) {
                 $counts = @($occupancy[$index].Groups[1].Value.Split(',') | ForEach-Object { [int]$_ })
-                if ($counts.Count -ne $Cell.lanes -or @($counts | Where-Object { $_ -le 0 }).Count -gt 0 -or ($counts | Measure-Object -Sum).Sum -ne $Clients) { Stop-InvalidResult "$direction workload did not occupy every configured lane." }
+                if ($counts.Count -ne $Cell.lanes -or @($counts | Where-Object { $_ -le 0 }).Count -gt 0 -or ($counts | Measure-Object -Sum).Sum -ne $Clients) { Stop-InvalidResult "$direction recipient UID histogram did not cover every configured outbound lane." }
                 $rows[$index][$direction + '_lane_recipients'] = $counts
             }
         }

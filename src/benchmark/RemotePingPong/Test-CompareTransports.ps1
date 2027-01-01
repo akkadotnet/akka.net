@@ -185,7 +185,8 @@ Invoke-Check 'The public parser links two RTT reports to the correct phases and 
 Invoke-Check 'Lane occupancy and error markers reject invalid transport results' {
     $text = New-FixtureOutput
     $occupancy = "`nRecipient lane occupancy (send): 2`nRecipient lane occupancy (reply): 2"
-    $rows = Get-ComparisonRows ($text + $occupancy + $occupancy) 2 @{ transport = 'artery-tcp'; lanes = 1 } $true 10 8193 'oneway'
+    $fallbackOccupancy = $occupancy.Replace(': 2', ': 2 (recipient UID fallback)')
+    $rows = Get-ComparisonRows ($text + $occupancy + $fallbackOccupancy) 2 @{ transport = 'artery-tcp'; lanes = 1 } $true 10 8193 'oneway'
     Assert-True ($rows.Count -eq 2)
     Assert-Rejected { Get-ComparisonRows $text 2 @{ transport = 'artery-tcp'; lanes = 1 } $true 10 8193 'oneway' }
     Assert-Rejected { Read-Fixture ($text + "`n[ERROR] peer failed") }
