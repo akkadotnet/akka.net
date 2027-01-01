@@ -498,7 +498,12 @@ namespace Akka.Remote.Artery
                 .ToMaterialized(Sink.ForEach<Tcp.IncomingConnection>(connection =>
                     HandleIncomingConnection(connection, firstConnectionReached)), Keep.Both)
                 .Run(_materializer);
-            _ = acceptCompletion.ContinueWith(t => _log.Error(t.Exception!.GetBaseException(), "Artery TCP accept stream failed."),
+            _ = acceptCompletion.ContinueWith(t =>
+                {
+                    // The materializer stopped under the stream: that is a shutdown, not an accept failure.
+                    if (t.Exception!.GetBaseException() is not AbruptStageTerminationException and var cause)
+                        _log.Error(cause, "Artery TCP accept stream failed.");
+                },
                 TaskContinuationOptions.OnlyOnFaulted);
 
             var bindTimeout = _settings.BindTimeout ?? Provider.RemoteSettings.StartupTimeout;

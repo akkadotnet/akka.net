@@ -1069,6 +1069,15 @@ namespace Akka.Streams.Implementation.Fusing
                     _ = _completion.Task.Exception;
                 }
             }
+
+            public override void PostStop()
+            {
+                if (!_completion.Task.IsCompleted && _completion.TrySetException(new AbruptStageTerminationException(this)))
+                {
+                    // The materialized task may be discarded; observe the fault to avoid a later UnobservedTaskException.
+                    _ = _completion.Task.Exception;
+                }
+            }
         }
 
         #endregion
