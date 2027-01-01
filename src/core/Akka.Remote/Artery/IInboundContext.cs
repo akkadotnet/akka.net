@@ -81,11 +81,16 @@ namespace Akka.Remote.Artery
         bool IsKnownOrigin(long originUid);
 
         /// <summary>
+        /// Looks up the association for a handshake-completed uid in the shared reverse index.
+        /// A new handshake can change the index between frames.
+        /// </summary>
+        Association? TryGetOriginAssociation(long originUid);
+
+        /// <summary>
         /// Resolves <paramref name="originUid"/> to the remote address of its (handshake-completed)
         /// association per the same shared-registry reverse index <see cref="IsKnownOrigin"/> uses,
         /// or <see langword="null"/> when the uid is unknown. Used by <see cref="InboundTestStage"/>
-        /// and the lanes&gt;1 lane path (<c>akka.remote.artery.advanced.test-mode</c> failure
-        /// injection) for the blackhole address check — the analog of Pekko's
+        /// for the blackhole address check — the analog of Pekko's
         /// <c>InboundEnvelope.association.remoteAddress</c> lookup.
         /// </summary>
         Address? TryResolveOriginAddress(long originUid);
@@ -173,7 +178,10 @@ namespace Akka.Remote.Artery
         }
 
         /// <inheritdoc/>
-        public bool IsKnownOrigin(long originUid) => _registry.TryGetByUid(originUid) is not null;
+        public bool IsKnownOrigin(long originUid) => TryGetOriginAssociation(originUid) is not null;
+
+        /// <inheritdoc/>
+        public Association? TryGetOriginAssociation(long originUid) => _registry.TryGetByUid(originUid);
 
         /// <inheritdoc/>
         public Address? TryResolveOriginAddress(long originUid) => _registry.TryGetByUid(originUid)?.RemoteAddress;

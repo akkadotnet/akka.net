@@ -44,6 +44,7 @@ namespace Akka.Remote.Tests.Artery
         private static readonly UniqueAddress Peer = new(new Address("akka", "peer", "remote-host", 2552), 222L);
         private static readonly UniqueAddress Quarantined = new(new Address("akka", "quarantined", "remote-host", 2553), 333L);
         private static readonly UniqueAddress Stranger = new(new Address("akka", "stranger", "remote-host", 2554), 444L);
+        private static readonly UniqueAddress Closed = new(new Address("akka", "closed", "remote-host", 2555), 555L);
 
         private static byte[] Preamble(ArteryStreamId streamId) => new byte[] { (byte)'A', (byte)'K', (byte)'K', (byte)'A', (byte)streamId };
 
@@ -70,6 +71,8 @@ namespace Akka.Remote.Tests.Artery
             registry.CompleteHandshake(Peer.Address, Peer);
             registry.CompleteHandshake(Quarantined.Address, Quarantined);
             registry.AssociationFor(Quarantined.Address).Quarantine(Quarantined.Uid);
+            registry.CompleteHandshake(Closed.Address, Closed);
+            registry.AssociationFor(Closed.Address).Close(Closed.Uid, new InvalidOperationException("Peer closed"));
             var context = new AssociationRegistryInboundContext(registry, Local, (to, msg) => sentControl.Add((to, msg)));
             var log = new ConcurrentQueue<string>();
             var stage = new ArteryInboundProcessingStage(65536, 65536, Sys.Serialization, Sys.Scheduler,
@@ -133,19 +136,25 @@ namespace Akka.Remote.Tests.Artery
                 log.IndexOf("d:p1").Should().BeLessThan(heartbeat);
         }
 
-        [Theory(DisplayName = "Inbound processing: frames after a handshake frame in the same read see the origin it registers")]
+        [Theory(DisplayName = "Inbound processing: a single read admits only handshake-completed, current, open origins")]
         [InlineData(1)]
         [InlineData(4)]
         public async Task Should_SeeRegisteredOrigin_When_HandshakeFrameIsMidRead(int lanes)
         {
-            var frames = Frame(Stranger.Uid, "x1")
+            var replacement = new UniqueAddress(Stranger.Address, 666L);
+            var frames = Frame(Stranger.Uid, "before-handshake")
+                .Concat(Frame(Closed.Uid, "closed"))
                 .Concat(Frame(Stranger.Uid, new HandshakeReq(Stranger, Local.Address), recipient: null))
-                .Concat(Frame(Stranger.Uid, "x2")).Concat(Frame(Stranger.Uid, "x3")).ToArray();
+                .Concat(Frame(Stranger.Uid, "original"))
+                .Concat(Frame(replacement.Uid, "before-replacement-handshake"))
+                .Concat(Frame(replacement.Uid, new HandshakeReq(replacement, Local.Address), recipient: null))
+                .Concat(Frame(Stranger.Uid, "superseded"))
+                .Concat(Frame(replacement.Uid, "replacement")).ToArray();
 
             var (log, sentControl) = await Run(lanes, ArteryStreamId.Ordinary, frames);
 
-            log.Should().Equal("d:x2", "d:x3");
-            sentControl.Select(c => c.Message).Should().Equal(new HandshakeRsp(Local));
+            log.Should().Equal("d:original", "d:replacement");
+            sentControl.Select(c => c.Message).Should().Equal(new HandshakeRsp(Local), new HandshakeRsp(Local));
         }
 
         [Theory(DisplayName = "Inbound processing: a blackholed origin is dropped before the quarantine check, as by the test stage")]
