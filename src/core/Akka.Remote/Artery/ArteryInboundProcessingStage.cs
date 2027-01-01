@@ -179,9 +179,8 @@ namespace Akka.Remote.Artery
         /// </para>
         ///
         /// <para>
-        /// The lane path must do the checks of those two stages itself. It calls
-        /// <see cref="IInboundContext.IsKnownOrigin"/> and
-        /// <see cref="IInboundContext.IsQuarantined"/> for the checks, and
+        /// The lane path resolves the origin via <see cref="IInboundContext.TryGetOriginAssociation"/>
+        /// and checks the live association for closure and quarantine. It calls
         /// <see cref="IInboundContext.SendControl"/> to send the quarantine notice.
         /// </para>
         /// </param>
@@ -333,7 +332,7 @@ namespace Akka.Remote.Artery
         /// the lanes&gt;1 lane path -- lane-routed ordinary traffic bypasses the connection sink's
         /// <see cref="InboundTestStage"/>, so the SAME blackhole check runs inside
         /// <c>ProcessFrameLaneMode</c> instead (right after its existing
-        /// <see cref="IInboundContext.IsKnownOrigin"/> gate; unknown-origin lane traffic is
+        /// <see cref="IInboundContext.TryGetOriginAssociation"/> gate; unknown-origin lane traffic is
         /// already dropped by that gate regardless of test-mode). <see langword="null"/> (the
         /// default, and the only value at test-mode off OR at the <see cref="InboundLanes"/>=1
         /// default, where the lane path never runs at all) disables the check -- the single
@@ -959,10 +958,10 @@ namespace Akka.Remote.Artery
                     return false;
                 }
 
-                // Mirrors InboundHandshakeStage.IsKnownOrigin gating exactly (same shared-registry
-                // method, reused rather than reimplemented) -- "handshake completes before
-                // user-message dispatch per connection" holds for the lane path too.
-                if (!_stage.InboundContext!.IsKnownOrigin(decoded.Header.OriginUid))
+                var originUid = decoded.Header.OriginUid;
+                var context = _stage.InboundContext!;
+                var association = context.TryGetOriginAssociation(originUid);
+                if (association is null)
                 {
                     var now = _timeProvider.Now;
                     if (_lastUnknownOriginWarning is not { } lastWarning ||
@@ -971,7 +970,7 @@ namespace Akka.Remote.Artery
                         Log.Warning(
                             "Dropping inbound lane-routed Artery message from unknown origin uid [{0}]: no completed handshake for this uid yet. " +
                             "The message is LOST - ordinary messages are not resent. [{1}] further drop(s) suppressed since the last warning.",
-                            decoded.Header.OriginUid, _suppressedUnknownOriginDrops);
+                            originUid, _suppressedUnknownOriginDrops);
                         _lastUnknownOriginWarning = now;
                         _suppressedUnknownOriginDrops = 0;
                     }
@@ -988,18 +987,17 @@ namespace Akka.Remote.Artery
                 // blackhole check that stage performs, keyed identically as
                 // (localAddress, originAddress), and like that stage it runs before the quarantine
                 // check, so a blackholed origin gets no quarantine notice. Unknown origins never
-                // reach here (dropped by the IsKnownOrigin gate above, test-mode or not), so the
+                // reach here (dropped by the known-origin gate above, test-mode or not), so the
                 // InboundTestStage's pre-handshake HandshakeReq special case has no lane-path
                 // analog. See TestState's property remarks for the off-mode cost rationale.
                 if (_stage.TestState is { } testState)
                 {
-                    var origin = _stage.InboundContext!.TryResolveOriginAddress(decoded.Header.OriginUid);
-                    if (origin is not null &&
-                        testState.IsBlackhole(_stage.InboundContext!.LocalAddress.Address, origin))
+                    var origin = association.RemoteAddress;
+                    if (testState.IsBlackhole(context.LocalAddress.Address, origin))
                     {
                         Log.Debug(
                             "dropping inbound lane-routed message from [{0}] with UID [{1}] because of blackhole",
-                            origin, decoded.Header.OriginUid);
+                            origin, originUid);
                         return true;
                     }
                 }
@@ -1014,12 +1012,14 @@ namespace Akka.Remote.Artery
                 //   - Only frames from a quarantined uid get this far, so a healthy connection
                 //     never runs this code.
                 //   - ShouldNotifyOrigin must examine the message to decide about the notice.
-                if (_stage.InboundContext!.IsClosed(decoded.Header.OriginUid))
+                // A replacement handshake updates the state before removing the old uid from the index.
+                var state = association.CurrentState;
+                if (state.UniqueRemoteAddress?.Uid != originUid || state.IsClosed(originUid))
                     return true;
 
-                if (_stage.InboundContext.IsQuarantined(decoded.Header.OriginUid))
+                if (state.IsQuarantined(originUid))
                 {
-                    var quarantinedOrigin = _stage.InboundContext!.TryResolveOriginAddress(decoded.Header.OriginUid);
+                    var quarantinedOrigin = association.RemoteAddress;
                     object quarantinedMessage;
                     try
                     {
@@ -1034,16 +1034,16 @@ namespace Akka.Remote.Artery
                         Log.Debug(
                             ex,
                             "Dropping message (serializer id [{0}]) from [{1}#{2}] because the system is quarantined (payload not deserializable).",
-                            decoded.Header.SerializerId, quarantinedOrigin, decoded.Header.OriginUid);
+                            decoded.Header.SerializerId, quarantinedOrigin, originUid);
                         return true;
                     }
 
                     Log.Debug(
                         "Dropping message [{0}] from [{1}#{2}] because the system is quarantined",
-                        quarantinedMessage.GetType(), quarantinedOrigin, decoded.Header.OriginUid);
+                        quarantinedMessage.GetType(), quarantinedOrigin, originUid);
 
-                    if (quarantinedOrigin is not null)
-                        InboundQuarantineCheckStage.NotifyOrigin(quarantinedMessage, _stage.InboundContext!, decoded.Header.OriginUid, quarantinedOrigin);
+                    if (association.CurrentState.UniqueRemoteAddress?.Uid == originUid)
+                        InboundQuarantineCheckStage.NotifyOrigin(quarantinedMessage, context, originUid, quarantinedOrigin);
 
                     return true;
                 }
