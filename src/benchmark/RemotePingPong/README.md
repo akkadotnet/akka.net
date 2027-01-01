@@ -123,6 +123,8 @@ long-lived server does not accumulate idle actors across runs.
 | `--qsize N` | auto | ✓ | ✓ | ✓ | `akka.remote.artery.advanced.outbound-message-queue-size` |
 | `--inbound-lanes N` | untouched | ✓ | ✓ | ✓ | `akka.remote.artery.advanced.inbound-lanes` |
 | `--outbound-lanes N` | untouched | ✓ | ✓ | ✓ | `akka.remote.artery.advanced.outbound-lanes` |
+| `--client-inbound-lanes N` / `--client-outbound-lanes N` | shared setting | ✓ | | | override the lane count for SystemA |
+| `--server-inbound-lanes N` / `--server-outbound-lanes N` | shared setting | ✓ | | | override the lane count for SystemB |
 | `--payload toy\|real` | `toy` | ✓ | ✓ | ✓ | which object crosses the wire |
 | `--serializer v2\|protobuf\|msgpack` | — | ✓ | ✓ | ✓ | serializer bound to the real payload type |
 | `--host ADDR` | **required** | | ✓ | ✓ | server bind + advertise address |
@@ -226,14 +228,26 @@ Override `akka.remote.artery.advanced.inbound-lanes` and `outbound-lanes` (both 
 `Remote.conf`): how many lanes ordinary-stream messages fan out across, for parallel deserialization
 inbound and parallel writing outbound. Must be greater than zero.
 
+With `run`, the shared flags apply to both actor systems. Use `--client-inbound-lanes` and
+`--client-outbound-lanes` for the sending system (SystemA), or `--server-inbound-lanes` and
+`--server-outbound-lanes` for the receiving system (SystemB). Each endpoint flag overrides its
+corresponding shared flag. An unset lane count uses `Remote.conf`. The run header shows both
+systems' effective lane counts when any endpoint flag is supplied.
+
+With split `server` and `client` processes, use `--inbound-lanes` and `--outbound-lanes` on each
+command to configure its local system. The recipient lane occupancy histogram shows how recipient
+UIDs map to the sending system's outbound lanes. Messages carrying both wire IDs use a
+sender-recipient pair hash, so their actual lane distribution can differ. The split client reports
+the send histogram only, since the reply lane count is local to the server process.
+
 Two caveats from the transport's own docs worth knowing before you tune these: `outbound-message-queue-size`
 applies **per lane**, so raising `--outbound-lanes` multiplies total buffering rather than dividing it;
 and each inbound lane has its own bounded consumer queue that backpressures rather than dropping.
 
 ### Artery-only options
 
-`--qsize`, `--inbound-lanes`, and `--outbound-lanes` tune keys DotNetty's transport never reads. They are
-accepted in DotNetty mode and reported as ignored rather than silently doing nothing:
+DotNetty accepts `--qsize` and all lane options and reports them as ignored. For example, a command
+with the shared flags prints the following lines.
 
 ```
 --qsize ignored (DotNetty)
@@ -339,6 +353,7 @@ dotnet RemotePingPong.dll run --artery --payload real --serializer msgpack  --ti
 
 # lane parallelism, Artery only
 dotnet RemotePingPong.dll run --artery --inbound-lanes 2 --outbound-lanes 2
+dotnet RemotePingPong.dll run --artery --client-outbound-lanes 4 --server-inbound-lanes 2
 
 # two machines, Artery
 dotnet RemotePingPong.dll server --artery --host 10.0.0.5 --oneway --window 200 --clients 25
@@ -375,8 +390,8 @@ akka {
 
 plus exactly one transport block (`akka.remote.artery` or `akka.remote.dot-netty.tcp` with the host and
 port), plus `akka.io.tcp` buffer keys only if `--iobuf` was passed, plus
-`akka.remote.artery.advanced` keys only if Artery mode is on and an explicit `--qsize`/`--inbound-lanes`/
-`--outbound-lanes` or the queue auto-raise actually resolved a value, plus `akka.actor` serializer
+`akka.remote.artery.advanced` keys only if Artery mode is on and an explicit queue or lane option
+or the queue auto-raise resolved a value, plus `akka.actor` serializer
 bindings only for `--payload real`. Options left out write no HOCON at all, which is what keeps
 default-shaped runs comparable to old ones.
 
@@ -416,7 +431,7 @@ rejects this flag. Server mode has no measured repetition and emits no PROFILE r
 `Compare-Transports.ps1` (PowerShell 7.2 or later) compares DotNetty, Artery.Tcp and
 Artery TLS TCP sequentially with rotated TCP/TLS order. Each process performs one
 equal-sized warmup and one measurement. It retains individual results and failures,
-checks counts, payload size, rate arithmetic, lane occupancy and delivery proofs,
+checks counts, payload size, rate arithmetic, recipient UID lane coverage and delivery proofs,
 and rejects short measurements. TCP/TLS use the same processing-lane and queue
 budgets. A lane is a processing path, not an independent TCP socket. Match runtime,
 source, build, payload and security when interpreting comparisons. A plaintext/TLS

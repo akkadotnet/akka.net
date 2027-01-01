@@ -71,9 +71,9 @@ namespace RemotePingPong
                 splitMode, certificatePath, passwordEnvironmentVariable, peerPins);
         }
 
-        private static ActorSystem CreateBenchmarkActorSystem(string name, string host, int port)
+        private static ActorSystem CreateBenchmarkActorSystem(string name, string host, int port, LaneOverrides lanes)
         {
-            var system = ActorSystem.Create(name, _transport.Setup(CreateActorSystemConfig(name, host, port)));
+            var system = ActorSystem.Create(name, _transport.Setup(CreateActorSystemConfig(host, port, lanes)));
             ActorSystems.Add(system);
             return system;
         }
@@ -164,17 +164,14 @@ namespace RemotePingPong
         // auto-raised run is never mistaken for a default-config one.
         private static string? _queueSizeAutoRaiseReason;
 
-        // When set (via the "--inbound-lanes N" option), overrides
-        // akka.remote.artery.advanced.inbound-lanes (see Remote.conf for the default) for every
-        // ActorSystem this invocation creates - both loopback systems in "run" mode, this node's
-        // system in split "server"/"client" mode. Only meaningful in Artery mode. Null means the
-        // HOCON key is never touched, so default-config runs stay byte-for-byte identical to
-        // pre-lanes behavior - same convention as _qSizeOverride.
-        private static int? _inboundLanesOverride;
+        private const string InboundLanesKey = "akka.remote.artery.advanced.inbound-lanes";
+        private const string OutboundLanesKey = "akka.remote.artery.advanced.outbound-lanes";
 
-        // Same as _inboundLanesOverride, but for akka.remote.artery.advanced.outbound-lanes
-        // (default 1, see Remote.conf).
-        private static int? _outboundLanesOverride;
+        private readonly record struct LaneOverrides(int? Inbound, int? Outbound);
+
+        private static LaneOverrides _commonLaneOverrides;
+        private static LaneOverrides _clientLaneOverrides;
+        private static LaneOverrides _serverLaneOverrides;
 
         // Split two-process mode (via the "server" / "client" subcommands): runs the two
         // sides of the benchmark in separate processes so they can sit on two physical machines and
@@ -285,7 +282,7 @@ namespace RemotePingPong
             }
         }
 
-        public static Config CreateActorSystemConfig(string actorSystemName, string ipOrHostname, int port)
+        private static Config CreateActorSystemConfig(string ipOrHostname, int port, LaneOverrides endpointLanes)
         {
             var commonConfig = ConfigurationFactory.ParseString(@"
             akka {
@@ -333,26 +330,13 @@ namespace RemotePingPong
                 config = queueSizeConfig.WithFallback(config);
             }
 
-            // Same convention as the queue-size override above: only write the lanes keys when
-            // they're actually going to be read (Artery mode) AND the caller passed an explicit
-            // --inbound-lanes/--outbound-lanes. Left unset, no HOCON key is added at all and
-            // Remote.conf's defaults apply untouched.
-            if (UseArtery && _inboundLanesOverride.HasValue)
+            if (UseArtery)
             {
-                var inboundLanesConfig = ConfigurationFactory.ParseString($@"
-                akka.remote.artery.advanced {{
-                  inbound-lanes = {_inboundLanesOverride.Value}
-                }}");
-                config = inboundLanesConfig.WithFallback(config);
-            }
-
-            if (UseArtery && _outboundLanesOverride.HasValue)
-            {
-                var outboundLanesConfig = ConfigurationFactory.ParseString($@"
-                akka.remote.artery.advanced {{
-                  outbound-lanes = {_outboundLanesOverride.Value}
-                }}");
-                config = outboundLanesConfig.WithFallback(config);
+                // Leave the HOCON key unset when neither option supplies a value.
+                if ((endpointLanes.Inbound ?? _commonLaneOverrides.Inbound) is { } inbound)
+                    config = ConfigurationFactory.ParseString($"{InboundLanesKey} = {inbound}").WithFallback(config);
+                if ((endpointLanes.Outbound ?? _commonLaneOverrides.Outbound) is { } outbound)
+                    config = ConfigurationFactory.ParseString($"{OutboundLanesKey} = {outbound}").WithFallback(config);
             }
 
             var realPayloadConfig = RealPayloadSerializationConfig();
@@ -566,7 +550,7 @@ namespace RemotePingPong
         /// or `RemotePingPong server --artery --host 10.0.0.5 --oneway --window 200 --clients 25` (machine A, Artery)
         ///  + `RemotePingPong client --artery --times 3 --host 10.0.0.5 --oneway --window 200 --clients 25` (machine B, Artery).
         /// </summary>
-        private static RootCommand BuildRootCommand()
+        internal static RootCommand BuildRootCommand()
         {
             var arteryOption = new Option<bool>("--artery")
             {
@@ -658,33 +642,26 @@ namespace RemotePingPong
                               "auto-raises it whenever window x clients would exceed 80% of the default capacity."
             };
 
-            var inboundLanesOption = new Option<int?>("--inbound-lanes")
+            static Option<int?> LaneOption(string name, string description)
             {
-                Description = "Override akka.remote.artery.advanced.inbound-lanes - how many lanes " +
-                              "inbound ordinary-stream messages are fanned out across for parallel " +
-                              "deserialization/dispatch. Artery mode only; ignored for DotNetty. When " +
-                              "omitted, the Remote.conf default applies untouched."
-            };
-            inboundLanesOption.Validators.Add(result =>
-            {
-                var value = result.GetValueOrDefault<int?>();
-                if (value is <= 0)
-                    result.AddError($"--inbound-lanes must be greater than zero (got {value}).");
-            });
+                var option = new Option<int?>(name) { Description = description + " Artery only. Ignored for DotNetty." };
+                option.Validators.Add(result =>
+                {
+                    var value = result.GetValueOrDefault<int?>();
+                    if (value is <= 0)
+                        result.AddError($"{name} must be greater than zero (got {value}).");
+                });
+                return option;
+            }
 
-            var outboundLanesOption = new Option<int?>("--outbound-lanes")
-            {
-                Description = "Override akka.remote.artery.advanced.outbound-lanes (default 1) - how many " +
-                              "outbound lanes ordinary-stream messages are fanned out across. Artery " +
-                              "mode only; ignored without --artery. When omitted, the Remote.conf default " +
-                              "applies untouched."
-            };
-            outboundLanesOption.Validators.Add(result =>
-            {
-                var value = result.GetValueOrDefault<int?>();
-                if (value is <= 0)
-                    result.AddError($"--outbound-lanes must be greater than zero (got {value}).");
-            });
+            var inboundLanesOption = LaneOption("--inbound-lanes",
+                "Inbound lanes for both systems in run mode or this process in split mode. Defaults to Remote.conf.");
+            var outboundLanesOption = LaneOption("--outbound-lanes",
+                "Outbound lanes for both systems in run mode or this process in split mode. Defaults to Remote.conf.");
+            var clientInboundLanesOption = LaneOption("--client-inbound-lanes", "Overrides --inbound-lanes for the client (SystemA).");
+            var clientOutboundLanesOption = LaneOption("--client-outbound-lanes", "Overrides --outbound-lanes for the client (SystemA).");
+            var serverInboundLanesOption = LaneOption("--server-inbound-lanes", "Overrides --inbound-lanes for the server (SystemB).");
+            var serverOutboundLanesOption = LaneOption("--server-outbound-lanes", "Overrides --outbound-lanes for the server (SystemB).");
 
             var timesOption = new Option<uint>("--times")
             {
@@ -776,6 +753,10 @@ namespace RemotePingPong
             runCommand.Options.Add(qsizeOption);
             runCommand.Options.Add(inboundLanesOption);
             runCommand.Options.Add(outboundLanesOption);
+            runCommand.Options.Add(clientInboundLanesOption);
+            runCommand.Options.Add(clientOutboundLanesOption);
+            runCommand.Options.Add(serverInboundLanesOption);
+            runCommand.Options.Add(serverOutboundLanesOption);
             runCommand.Options.Add(timesOption);
             runCommand.Options.Add(payloadOption);
             runCommand.Options.Add(serializerOption);
@@ -818,8 +799,9 @@ namespace RemotePingPong
                 parseResult.GetValue(iobufOption),
                 parseResult.GetValue(msgsOption),
                 parseResult.GetValue(qsizeOption),
-                parseResult.GetValue(inboundLanesOption),
-                parseResult.GetValue(outboundLanesOption),
+                new LaneOverrides(parseResult.GetValue(inboundLanesOption), parseResult.GetValue(outboundLanesOption)),
+                new LaneOverrides(parseResult.GetValue(clientInboundLanesOption), parseResult.GetValue(clientOutboundLanesOption)),
+                new LaneOverrides(parseResult.GetValue(serverInboundLanesOption), parseResult.GetValue(serverOutboundLanesOption)),
                 parseResult.GetValue(timesOption),
                 parseResult.GetValue(payloadOption)!,
                 parseResult.GetValue(serializerOption), parseResult.GetValue(validateSequenceOption),
@@ -865,8 +847,7 @@ namespace RemotePingPong
                 parseResult.GetValue(clientsOption),
                 parseResult.GetValue(iobufOption),
                 parseResult.GetValue(qsizeOption),
-                parseResult.GetValue(inboundLanesOption),
-                parseResult.GetValue(outboundLanesOption),
+                new LaneOverrides(parseResult.GetValue(inboundLanesOption), parseResult.GetValue(outboundLanesOption)),
                 parseResult.GetValue(serverHostOption)!,
                 parseResult.GetValue(serverPortOption),
                 parseResult.GetValue(payloadOption)!,
@@ -923,8 +904,7 @@ namespace RemotePingPong
                 parseResult.GetValue(iobufOption),
                 parseResult.GetValue(msgsOption),
                 parseResult.GetValue(qsizeOption),
-                parseResult.GetValue(inboundLanesOption),
-                parseResult.GetValue(outboundLanesOption),
+                new LaneOverrides(parseResult.GetValue(inboundLanesOption), parseResult.GetValue(outboundLanesOption)),
                 parseResult.GetValue(timesOption),
                 parseResult.GetValue(clientHostOption)!,
                 parseResult.GetValue(clientPortOption),
@@ -943,13 +923,14 @@ namespace RemotePingPong
             // same single-process loopback benchmark "run" performs with every option left at its default.
             rootCommand.SetAction(_ => RunLoopbackAsync(
                 transport: BenchmarkTransport.Default(), oneway: false, window: 50, clients: null, iobuf: null, msgs: null, qsize: null,
-                inboundLanes: null, outboundLanes: null, times: 1u, payload: "toy", serializer: null));
+                commonLanes: default, clientLanes: default, serverLanes: default, times: 1u, payload: "toy", serializer: null));
 
             return rootCommand;
         }
 
         private static async Task<int> RunLoopbackAsync(BenchmarkTransport transport, bool oneway, int window, int? clients,
-            string? iobuf, long? msgs, int? qsize, int? inboundLanes, int? outboundLanes, uint times,
+            string? iobuf, long? msgs, int? qsize, LaneOverrides commonLanes, LaneOverrides clientLanes,
+            LaneOverrides serverLanes, uint times,
             string payload, string? serializer, bool validateSequence = false, int? rttIntervalMs = null,
             CancellationToken cancellationToken = default)
         {
@@ -962,8 +943,9 @@ namespace RemotePingPong
             _ioBufSize = iobuf;
             _msgsOverride = msgs;
             _qSizeOverride = qsize;
-            _inboundLanesOverride = inboundLanes;
-            _outboundLanesOverride = outboundLanes;
+            _commonLaneOverrides = commonLanes;
+            _clientLaneOverrides = clientLanes;
+            _serverLaneOverrides = serverLanes;
             _payloadMode = payload;
             _serializerArm = serializer;
             _payloadInstance = ResolvePayloadInstance();
@@ -981,7 +963,7 @@ namespace RemotePingPong
         }
 
         private static async Task<int> RunServerModeAsync(BenchmarkTransport transport, bool oneway, int window, int? clients,
-            string? iobuf, int? qsize, int? inboundLanes, int? outboundLanes, string host, int port,
+            string? iobuf, int? qsize, LaneOverrides commonLanes, string host, int port,
             string payload, string? serializer)
         {
             _transport = transport;
@@ -990,8 +972,7 @@ namespace RemotePingPong
             _pinnedClients = clients;
             _ioBufSize = iobuf;
             _qSizeOverride = qsize;
-            _inboundLanesOverride = inboundLanes;
-            _outboundLanesOverride = outboundLanes;
+            _commonLaneOverrides = commonLanes;
             _host = host;
             _splitPort = port;
             _payloadMode = payload;
@@ -1004,7 +985,7 @@ namespace RemotePingPong
         }
 
         private static async Task<int> RunClientModeAsync(BenchmarkTransport transport, bool oneway, int window, int? clients,
-            string? iobuf, long? msgs, int? qsize, int? inboundLanes, int? outboundLanes, uint times,
+            string? iobuf, long? msgs, int? qsize, LaneOverrides commonLanes, uint times,
             string host, int port, string? myHost, string payload, string? serializer)
         {
             _transport = transport;
@@ -1014,8 +995,7 @@ namespace RemotePingPong
             _ioBufSize = iobuf;
             _msgsOverride = msgs;
             _qSizeOverride = qsize;
-            _inboundLanesOverride = inboundLanes;
-            _outboundLanesOverride = outboundLanes;
+            _commonLaneOverrides = commonLanes;
             _clientMode = true;
             _host = host;
             _splitPort = port;
@@ -1041,7 +1021,39 @@ namespace RemotePingPong
 
         private static bool _firstRun = true;
 
-        private static void PrintSysInfo(long effectiveRepeat){
+        private static void PrintLaneSettings(ActorSystem localSystem, ActorSystem? loopbackServer = null)
+        {
+            var hasEndpointOverrides = _clientLaneOverrides != default || _serverLaneOverrides != default;
+            if (!UseArtery)
+            {
+                if (_commonLaneOverrides != default)
+                    Console.WriteLine("--inbound-lanes/--outbound-lanes ignored (DotNetty)");
+                if (_clientLaneOverrides != default)
+                    Console.WriteLine("--client-inbound-lanes/--client-outbound-lanes ignored (DotNetty)");
+                if (_serverLaneOverrides != default)
+                    Console.WriteLine("--server-inbound-lanes/--server-outbound-lanes ignored (DotNetty)");
+                return;
+            }
+
+            if (hasEndpointOverrides && loopbackServer is not null)
+            {
+                PrintEndpointLanes(localSystem);
+                PrintEndpointLanes(loopbackServer);
+                return;
+            }
+
+            if (_commonLaneOverrides.Inbound is { } inbound)
+                Console.WriteLine("Inbound lanes (artery):            {0} (explicit --inbound-lanes)", inbound);
+            if (_commonLaneOverrides.Outbound is { } outbound)
+                Console.WriteLine("Outbound lanes (artery):           {0} (explicit --outbound-lanes)", outbound);
+
+            static void PrintEndpointLanes(ActorSystem system) => Console.WriteLine(
+                "{0} lanes (artery):            inbound={1}, outbound={2}", system.Name,
+                system.Settings.Config.GetInt(InboundLanesKey), system.Settings.Config.GetInt(OutboundLanesKey));
+        }
+
+        private static void PrintSysInfo(long effectiveRepeat, ActorSystem client, ActorSystem? loopbackServer)
+        {
             var processorCount = Environment.ProcessorCount;
             if (processorCount == 0)
             {
@@ -1088,31 +1100,12 @@ namespace RemotePingPong
                     Console.WriteLine(_queueSizeAutoRaiseReason);
                     Console.ForegroundColor = prevColor;
                 }
-                // Only printed when explicitly overridden - a lanes-less run keeps the exact
-                // header it had before these options existed.
-                if (_inboundLanesOverride.HasValue)
-                {
-                    Console.WriteLine("Inbound lanes (artery):            {0} (explicit --inbound-lanes)", _inboundLanesOverride.Value);
-                }
-                if (_outboundLanesOverride.HasValue)
-                {
-                    Console.WriteLine("Outbound lanes (artery):           {0} (explicit --outbound-lanes)", _outboundLanesOverride.Value);
-                }
             }
-            else
+            else if (_qSizeOverride.HasValue)
             {
-                // --qsize/--inbound-lanes/--outbound-lanes only mean something in Artery mode;
-                // called out explicitly rather than silently doing nothing, so a stray override on
-                // a DotNetty run is never mistaken for having taken effect.
-                if (_qSizeOverride.HasValue)
-                {
-                    Console.WriteLine("--qsize ignored (DotNetty)");
-                }
-                if (_inboundLanesOverride.HasValue || _outboundLanesOverride.HasValue)
-                {
-                    Console.WriteLine("--inbound-lanes/--outbound-lanes ignored (DotNetty)");
-                }
+                Console.WriteLine("--qsize ignored (DotNetty)");
             }
+            PrintLaneSettings(client, loopbackServer);
             if (_clientMode)
             {
                 Console.WriteLine("Split mode:                        client -> {0}://SystemB@{1}:{2}", SplitServerScheme, _host, _splitPort);
@@ -1216,7 +1209,7 @@ namespace RemotePingPong
         private static async Task RunServer()
         {
             _serverMode = true;
-            var system = CreateBenchmarkActorSystem("SystemB", _host!, _splitPort);
+            var system = CreateBenchmarkActorSystem("SystemB", _host!, _splitPort, default);
             EnsureRealPayloadWiring(system);
             // DefaultAddress reflects the ACTUALLY-bound endpoint (ActorSystem.Create doesn't
             // return until the transport's listener is up), so printing READY from it is truthful.
@@ -1236,7 +1229,7 @@ namespace RemotePingPong
                 system.Terminate();
             };
 
-            PrintServerInfo();
+            PrintServerInfo(system);
             Console.WriteLine("SERVER READY on {0}:{1}", boundAddress.Host, boundAddress.Port);
 
             var lastSeen = 0L;
@@ -1262,7 +1255,7 @@ namespace RemotePingPong
         /// both sides - keeping that the operator's job (dumb and explicit) is deliberate; there is
         /// no negotiation protocol to go wrong.
         /// </summary>
-        private static void PrintServerInfo()
+        private static void PrintServerInfo(ActorSystem system)
         {
             Console.WriteLine("Transport:                         {0}", _transport.DisplayName);
             _transport.PrintSecurity();
@@ -1286,26 +1279,12 @@ namespace RemotePingPong
                     Console.WriteLine(_queueSizeAutoRaiseReason);
                     Console.ForegroundColor = prevColor;
                 }
-                if (_inboundLanesOverride.HasValue)
-                {
-                    Console.WriteLine("Inbound lanes (artery):            {0} (explicit --inbound-lanes)", _inboundLanesOverride.Value);
-                }
-                if (_outboundLanesOverride.HasValue)
-                {
-                    Console.WriteLine("Outbound lanes (artery):           {0} (explicit --outbound-lanes)", _outboundLanesOverride.Value);
-                }
             }
-            else
+            else if (_qSizeOverride.HasValue)
             {
-                if (_qSizeOverride.HasValue)
-                {
-                    Console.WriteLine("--qsize ignored (DotNetty)");
-                }
-                if (_inboundLanesOverride.HasValue || _outboundLanesOverride.HasValue)
-                {
-                    Console.WriteLine("--inbound-lanes/--outbound-lanes ignored (DotNetty)");
-                }
+                Console.WriteLine("--qsize ignored (DotNetty)");
             }
+            PrintLaneSettings(system);
             if (_payloadMode == "real")
             {
                 PrintRealPayloadInfo();
@@ -1333,6 +1312,16 @@ namespace RemotePingPong
                 : numberOfClients * numberOfRepeats * 2;
         }
 
+        private static void PrintRecipientLaneOccupancy(string direction, ActorSystem sender, IEnumerable<IActorRef> recipients)
+        {
+            var lanes = sender.Settings.Config.GetInt(OutboundLanesKey);
+            var counts = new int[lanes];
+            foreach (var recipient in recipients)
+                counts[Association.SelectLane(recipient.Path.Uid, lanes)]++;
+            // Ordinary messages that carry both wire IDs can take a different lane.
+            Console.WriteLine("Recipient lane occupancy ({0}):   {1} (recipient UID fallback)", direction, string.Join(",", counts));
+        }
+
         private static async Task<(bool, long, int)> Benchmark(int numberOfClients, long numberOfRepeats, int windowSize, long bestThroughput, int redCount,
             CancellationToken cancellationToken = default)
         {
@@ -1342,7 +1331,7 @@ namespace RemotePingPong
             // mode keeps the historical loopback binding. Port 0 either way: a fresh OS-assigned
             // port per rep, which split mode additionally relies on for server-side actor-path
             // uniqueness (see the system2 comment below).
-            var system1 = CreateBenchmarkActorSystem("SystemA", _clientMode ? _myHost! : "127.0.0.1", 0);
+            var system1 = CreateBenchmarkActorSystem("SystemA", _clientMode ? _myHost! : "127.0.0.1", 0, _clientLaneOverrides);
             EnsureRealPayloadWiring(system1);
 
             // system2 - the serving side (echo actors in ping-pong, receivers in one-way) - only
@@ -1368,7 +1357,7 @@ namespace RemotePingPong
             }
             else
             {
-                system2 = CreateBenchmarkActorSystem("SystemB", "127.0.0.1", 0);
+                system2 = CreateBenchmarkActorSystem("SystemB", "127.0.0.1", 0, _serverLaneOverrides);
                 system2Address = ((ExtendedActorSystem)system2).Provider.DefaultAddress;
             }
 
@@ -1517,20 +1506,16 @@ namespace RemotePingPong
             // now that the dispatchers in both ActorSystems are started, we want to measure thread count and other system
             // metrics here - but only the very first benchmark
             if(_firstRun){
-                PrintSysInfo(numberOfRepeats);
+                PrintSysInfo(numberOfRepeats, system1, system2);
             }
 
             if (UseArtery)
             {
-                var lanes = _outboundLanesOverride ?? 1;
-                var sendRecipients = serverSideActors.GroupBy(actor => Association.SelectLane(actor.Path.Uid, lanes))
-                    .ToDictionary(group => group.Key, group => group.Count());
-                var replyRecipients = primeTargets.GroupBy(actor => Association.SelectLane(actor.Path.Uid, lanes))
-                    .ToDictionary(group => group.Key, group => group.Count());
-                Console.WriteLine("Recipient lane occupancy (send):   {0}",
-                    string.Join(",", Enumerable.Range(0, lanes).Select(lane => sendRecipients.GetValueOrDefault(lane))));
-                Console.WriteLine("Recipient lane occupancy (reply):  {0}",
-                    string.Join(",", Enumerable.Range(0, lanes).Select(lane => replyRecipients.GetValueOrDefault(lane))));
+                PrintRecipientLaneOccupancy("send", system1, serverSideActors);
+                if (system2 is not null)
+                    PrintRecipientLaneOccupancy("reply", system2, primeTargets);
+                else
+                    Console.WriteLine("Recipient lane occupancy (reply):  unavailable (split server)");
             }
 
             var startThreads = Process.GetCurrentProcess().Threads.Count;
