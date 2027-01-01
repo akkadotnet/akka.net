@@ -137,7 +137,7 @@ Call `AddSetup(setup)` when you have a `Setup` that no extension method creates 
 
 ## Other Builder Methods
 
-* `WithActorAskTimeout(TimeSpan timeout)` sets `akka.actor.ask-timeout`, the timeout for any `Ask` that doesn't pass its own. The default is infinite.
+* `WithActorAskTimeout(TimeSpan timeout)` sets `akka.actor.ask-timeout` for `Ask(message)` and calls that pass a `null` timeout. The default is infinite. `Ask(message, token)` ignores this setting.
 * `WithActorRefProvider(ProviderSelection provider)` picks local, remote or cluster mode directly. You rarely need it, because `WithRemoting` and `WithClustering` select their provider. To force local mode in a test host, call it with `ProviderSelection.Local.Instance` after those calls, since `WithClustering` replaces a local provider set before it.
 * `WithExtensions(params Type[] extensions)` and `WithExtension<T>()` start Akka.NET extensions, such as `DistributedPubSubExtensionProvider`, when the `ActorSystem` starts, instead of the first time something uses them.
 * `ConfigureLoggers(...)` sets the log level and loggers. See [Logging with Microsoft.Extensions.Logging](logging.md).

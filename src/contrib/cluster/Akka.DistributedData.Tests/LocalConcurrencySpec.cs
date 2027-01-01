@@ -50,6 +50,15 @@ namespace Akka.DistributedData.Tests
             _replicator = DistributedData.Get(Sys).Replicator;
         }
 
+        [Fact]
+        public async Task GetKeysAsync_should_honor_the_configured_timeout_when_the_replicator_is_unavailable()
+        {
+            await _replicator.GracefulStop(RemainingOrDefault);
+
+            await Assert.ThrowsAsync<AskTimeoutException>(() =>
+                DistributedData.Get(Sys).GetKeysAsync().WaitAsync(RemainingOrDefault));
+        }
+
         [Fact(DisplayName = "Should_ReportConsistencyFailure_When_ConsistencyTimeoutExceedsAskDefault")]
         public async Task Should_report_consistency_failure_when_consistency_timeout_exceeds_ask_default()
         {

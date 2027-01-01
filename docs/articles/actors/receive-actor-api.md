@@ -423,7 +423,11 @@ catch (Exception e)
 }
 ```
 
-If no reply arrives before the timeout, the task fails with `AskTimeoutException`. An explicit timeout passed to `Ask` takes precedence over `akka.actor.ask-timeout`, which defaults to `5s`.
+`Ask(message)` uses `akka.actor.ask-timeout`, which defaults to `infinite`. Pass a `TimeSpan` to set a deadline. If no reply arrives in time, the task fails with `AskTimeoutException`.
+
+`Ask(message, token)` waits for a reply or cancellation and ignores the configured timeout. To use both, call `Ask(message, timeout: null, cancellationToken: token)`. Cancelling the wait leaves the recipient free to finish processing the message.
+
+Without a reply, a finite timeout, or cancellation, the task and its temporary actor can remain pending indefinitely.
 
 For more information on Tasks, check out the [MSDN documentation](https://msdn.microsoft.com/en-us/library/dd537609(v=vs.110).aspx).
 

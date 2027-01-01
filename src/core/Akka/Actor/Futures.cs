@@ -38,7 +38,8 @@ namespace Akka.Actor
         }
 
         /// <summary>
-        /// Sends a request and returns the response as a task that can be canceled by the supplied token.
+        /// Waits for a reply or cancellation, ignoring the configured Ask timeout.
+        /// Pass a null timeout alongside the token to also use the configured timeout.
         /// </summary>
         /// <param name="self">The message target.</param>
         /// <param name="message">The request message to send.</param>
@@ -46,7 +47,7 @@ namespace Akka.Actor
         /// <returns>A task that completes with the reply message.</returns>
         public static Task<object> Ask(this ICanTell self, object message, CancellationToken cancellationToken)
         {
-            return self.Ask<object>(message, null, cancellationToken);
+            return self.Ask<object>(message, cancellationToken);
         }
 
         /// <summary>
@@ -76,7 +77,8 @@ namespace Akka.Actor
         }
 
         /// <summary>
-        /// Sends a request and returns its reply as a value of type <typeparamref name="T"/>, with cancellation support.
+        /// Waits for a reply or cancellation, ignoring the configured Ask timeout.
+        /// Pass a null timeout alongside the token to also use the configured timeout.
         /// </summary>
         /// <typeparam name="T">The expected reply type.</typeparam>
         /// <param name="self">The message target.</param>
@@ -85,7 +87,7 @@ namespace Akka.Actor
         /// <returns>A task that completes with the reply cast to <typeparamref name="T"/>.</returns>
         public static Task<T> Ask<T>(this ICanTell self, object message, CancellationToken cancellationToken)
         {
-            return self.Ask<T>(message, null, cancellationToken);
+            return self.Ask<T>(message, Timeout.InfiniteTimeSpan, cancellationToken);
         }
 
         /// <summary>

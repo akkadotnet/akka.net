@@ -13,6 +13,7 @@ public class AskTimeoutBenchmarks
 {
     private static readonly object Request = new();
     private static readonly TimeSpan FiniteTimeout = TimeSpan.FromSeconds(10);
+    private readonly CancellationTokenSource _cancellation = new();
     private ActorSystem _system = null!;
     private IActorRef _target = null!;
     private IActorRef _asker = null!;
@@ -43,6 +44,12 @@ public class AskTimeoutBenchmarks
     public async Task<object> AskFiniteTimeout() => await _target.Ask<object>(Request, FiniteTimeout);
 
     [Benchmark]
+    public async Task<object> AskDefault() => await _target.Ask<object>(Request);
+
+    [Benchmark]
+    public async Task<object> AskTokenOnly() => await _target.Ask<object>(Request, _cancellation.Token);
+
+    [Benchmark]
     public async Task<object> AskInfiniteTimeout() => await _target.Ask<object>(Request, Timeout.InfiniteTimeSpan);
 
     [Benchmark]
@@ -54,5 +61,9 @@ public class AskTimeoutBenchmarks
     }
 
     [GlobalCleanup]
-    public async Task Cleanup() => await _system.Terminate();
+    public async Task Cleanup()
+    {
+        _cancellation.Dispose();
+        await _system.Terminate();
+    }
 }
