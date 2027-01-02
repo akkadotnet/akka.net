@@ -442,6 +442,25 @@ namespace Akka.Streams.Tests.Dsl
         }
 
         [Fact]
+        public async Task UnfoldValueTaskAsync_Source_must_keep_state_and_values_when_reusing_a_pooled_operation()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                const int count = 5000;
+                var operation = new ManualValueTaskSource<Option<(int, (long, long, long))>>();
+
+                var result = await Source.UnfoldValueTaskAsync(1, n => operation.StartNext(
+                        n <= count ? (n + 1, ((long)n, (long)n, (long)n)) : Option<(int, (long, long, long))>.None,
+                        alreadyCompleted: n % 3 == 0))
+                    .RunWith(Sink.Seq<(long, long, long)>(), Materializer)
+                    .WaitAsync(TimeSpan.FromSeconds(20));
+
+                result.Should().Equal(Enumerable.Range(1, count).Select(n => ((long)n, (long)n, (long)n)));
+                operation.Results.Should().Be(count + 1); // the last one ends the source
+            }, Materializer);
+        }
+
+        [Fact]
         public void Unfold_Source_must_generate_a_unboundeed_fibonacci_sequence()
         {
             Source.Unfold((0, 1), tuple =>

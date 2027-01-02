@@ -18,6 +18,7 @@ using Akka.Util;
 using FluentAssertions;
 using FluentAssertions.Extensions;
 using Xunit;
+using Directive = Akka.Streams.Supervision.Directive;
 
 namespace Akka.Streams.Tests.Dsl;
 
@@ -58,6 +59,36 @@ public class UnfoldResourceValueTaskAsyncSourceSpec : UnfoldResourceAsyncSourceS
             .WaitAsync(3.Seconds());
 
         result.Should().Equal(1, 2, 3);
+    }
+
+    [Fact]
+    public async Task A_UnfoldResourceValueTaskAsyncSource_must_keep_order_and_values_when_reusing_a_pooled_operation()
+    {
+        await this.AssertAllStagesStoppedAsync(async () =>
+        {
+            const int count = 5000;
+            var operation = new ManualValueTaskSource<Option<(long, long, long)>>();
+            var reads = 0;
+
+            var result = await Source.UnfoldResourceValueTaskAsync(
+                    () => new ValueTask<string>("resource"),
+                    _ =>
+                    {
+                        var n = ++reads;
+                        return operation.StartNext(
+                            n <= count ? ((long)n, (long)n, (long)n) : Option<(long, long, long)>.None,
+                            alreadyCompleted: n % 3 == 0,
+                            error: n % 7 == 0 && n <= count ? new TestException("dropped") : null);
+                    },
+                    _ => default)
+                .WithAttributes(ActorAttributes.CreateSupervisionStrategy(
+                    cause => cause is TestException ? Directive.Resume : Directive.Stop))
+                .RunWith(Sink.Seq<(long, long, long)>(), Materializer)
+                .WaitAsync(20.Seconds());
+
+            result.Should().Equal(Enumerable.Range(1, count).Where(n => n % 7 != 0).Select(n => ((long)n, (long)n, (long)n)));
+            operation.Results.Should().Be(count + 1); // the last one ends the source
+        }, Materializer);
     }
 
     [Theory]

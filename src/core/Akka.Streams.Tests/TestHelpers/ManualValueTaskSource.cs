@@ -22,6 +22,7 @@ internal sealed class ManualValueTaskSource<T> : IValueTaskSource<T>, IValueTask
     private readonly TaskCompletionSource _consumed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ManualResetValueTaskSourceCore<T> _core;
     private int _results;
+    private int _starts;
 
     /// <summary>
     /// Completes when somebody starts waiting for the operation.
@@ -39,6 +40,35 @@ internal sealed class ManualValueTaskSource<T> : IValueTaskSource<T>, IValueTask
     public int Results => Volatile.Read(ref _results);
 
     public ValueTask<T> Start() => new(this, _core.Version);
+
+    /// <summary>
+    /// Starts the next operation on this instance, the way a pool hands out the same source again. Throws if the result
+    /// of every earlier operation was not taken exactly once.
+    /// </summary>
+    public ValueTask<T> StartNext()
+    {
+        if (Results != _starts)
+            throw new InvalidOperationException($"{_starts} operations were started, but results were taken {Results} times");
+
+        if (_starts++ > 0)
+            _core.Reset();
+
+        return Start();
+    }
+
+    /// <summary>
+    /// Starts the next operation, see <see cref="StartNext()"/>, and completes it right away or on another thread.
+    /// </summary>
+    public ValueTask<T> StartNext(T result, bool alreadyCompleted, Exception error = null)
+    {
+        var task = StartNext();
+        if (alreadyCompleted)
+            Complete(result, error);
+        else
+            ThreadPool.QueueUserWorkItem(_ => Complete(result, error));
+
+        return task;
+    }
 
     public ValueTask StartWithoutResult() => new(this, _core.Version);
 
