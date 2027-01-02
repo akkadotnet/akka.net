@@ -6,6 +6,7 @@
 //-----------------------------------------------------------------------
 
 using System;
+using System.Collections.Generic;
 using Akka.Actor;
 using Akka.Configuration;
 using Akka.Persistence.Query;
@@ -108,6 +109,31 @@ namespace Akka.Persistence.TCK.Query
             ExpectEnvelope(probe2, "c", 1L, "a green cucumber", "green");
             probe2.ExpectNoMsg(TimeSpan.FromMilliseconds(100));
             probe2.Cancel();
+        }
+
+        [Fact]
+        public virtual void ReadJournal_live_query_EventsByTag_should_include_all_tags_in_EventEnvelope()
+        {
+            if (!SupportsTagsInEventEnvelope) return;
+
+            if (ReadJournal is not IEventsByTagQuery queries)
+                throw IsTypeException.ForMismatchedType(nameof(IEventsByTagQuery), ReadJournal?.GetType().Name ?? "null");
+
+            var a = Sys.ActorOf(Query.TestActor.Props("a"));
+
+            a.Tell("a green apple");
+            ExpectMsg("a green apple-done");
+
+            // The tags must not depend on which of them was queried
+            foreach (var tag in new[] { "green", "apple" })
+            {
+                var probe = queries.EventsByTag(tag, offset: NoOffset())
+                    .RunWith(this.SinkProbe<EventEnvelope>(), Materializer);
+                probe.Request(1);
+                var envelope = ExpectEnvelope(probe, "a", 1L, "a green apple", tag);
+                Assert.Equal(new HashSet<string> { "green", "apple" }, new HashSet<string>(envelope.Tags));
+                probe.Cancel();
+            }
         }
 
         private EventEnvelope ExpectEnvelope(TestSubscriber.Probe<EventEnvelope> probe, string persistenceId, long sequenceNr, string @event, string tag)
