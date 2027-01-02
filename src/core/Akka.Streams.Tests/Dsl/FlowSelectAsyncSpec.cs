@@ -38,12 +38,18 @@ namespace Akka.Streams.Tests.Dsl
     [Collection(nameof(FlowSelectAsyncSpec))]
     public class FlowSelectAsyncSpec : AkkaSpec
     {
-        private ActorMaterializer Materializer { get; }
+        protected ActorMaterializer Materializer { get; }
 
         public FlowSelectAsyncSpec(ITestOutputHelper helper) : base(helper)
         {
             Materializer = ActorMaterializer.Create(Sys);
         }
+
+        /// <summary>
+        /// Applies the operator under test. <see cref="FlowSelectValueTaskAsyncSpec"/> runs the same tests with its own.
+        /// </summary>
+        protected internal virtual Source<TOut, TMat> ApplySelectAsync<TIn, TOut, TMat>(Source<TIn, TMat> source, int parallelism, Func<TIn, Task<TOut>> asyncMapper)
+            => source.SelectAsync(parallelism, asyncMapper);
 
         [Fact]
         public async Task A_Flow_with_SelectAsync_must_produce_task_elements()
@@ -51,7 +57,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async() => {
                 var c = this.CreateManualSubscriberProbe<int>();
                 Source.From(Enumerable.Range(1, 3))
-                    .SelectAsync(4, Task.FromResult)
+                    .SelectAsync(this, 4, Task.FromResult)
                     .RunWith(Sink.FromSubscriber(c), Materializer);
                 var sub = await c.ExpectSubscriptionAsync();
 
@@ -71,7 +77,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             var c = this.CreateManualSubscriberProbe<int>();
             Source.From(Enumerable.Range(1, 50))
-                .SelectAsync(4, i =>
+                .SelectAsync(this, 4, i =>
                 {
                     if (i%3 == 0)
                         return Task.FromResult(i);
@@ -101,7 +107,7 @@ namespace Akka.Streams.Tests.Dsl
                 var c = this.CreateManualSubscriberProbe<int>();
                 
                 Source.From(Enumerable.Range(1, 20))
-                    .SelectAsync(8, async n =>  
+                    .SelectAsync(this, 8, async n =>  
                     {
                         await Task.Yield();
                         probe.Ref.Tell(n);
@@ -134,7 +140,7 @@ namespace Akka.Streams.Tests.Dsl
                 var c = this.CreateManualSubscriberProbe<int>();
                 
                 Source.From(Enumerable.Range(1, 5))
-                    .SelectAsync(4, async n =>
+                    .SelectAsync(this, 4, async n =>
                     {
                         if (n == 4)
                             throw new TestException("err1");
@@ -162,7 +168,7 @@ namespace Akka.Streams.Tests.Dsl
                 var failure = new TestException("err3");
                 var decided = new List<Exception>();
                 await Source.From(Enumerable.Range(1, 5))
-                    .SelectAsync(4, n => n == 3 ? Task.FromException<int>(failure) : Task.FromResult(n))
+                    .SelectAsync(this, 4, n => n == 3 ? Task.FromException<int>(failure) : Task.FromResult(n))
                     .WithAttributes(ActorAttributes.CreateSupervisionStrategy(ex =>
                     {
                         decided.Add(ex);
@@ -228,7 +234,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             await this.AssertAllStagesStoppedAsync(async() => {
                 var probe = Source.From(Enumerable.Range(1, 5))
-                    .SelectAsync(1, async n =>
+                    .SelectAsync(this, 1, async n =>
                     {
                         await Task.Delay(10);
                         if (n == 3)
@@ -261,7 +267,7 @@ namespace Akka.Streams.Tests.Dsl
 
                         return n;
                     })
-                    .SelectAsync(4, n =>
+                    .SelectAsync(this, 4, n =>
                     {
                         if (n == 1)
                         {
@@ -296,7 +302,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var probe = Source.From(input)
-                    .SelectAsync(5, n => n.Task)
+                    .SelectAsync(this, 5, n => n.Task)
                     .RunWith(this.SinkProbe<string>(), Materializer);
 
                 probe.Request(100);
@@ -361,7 +367,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var task = Source.From(input)
-                    .SelectAsync(5, n => n.Task)
+                    .SelectAsync(this, 5, n => n.Task)
                     .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                     .RunWith(Sink.Seq<string>(), Materializer);
 
@@ -385,7 +391,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () => {
                 var c = this.CreateManualSubscriberProbe<int>();
                 Source.From(Enumerable.Range(1, 5))
-                    .SelectAsync(4, n =>
+                    .SelectAsync(this, 4, n =>
                     {
                         if (n == 3)
                             throw new TestException("err2");
@@ -410,7 +416,7 @@ namespace Akka.Streams.Tests.Dsl
             {
                 var invoked = false;
                 var probe = Source.From(Enumerable.Range(1, 5))
-                    .SelectAsync(1, n => Task.Run(() =>
+                    .SelectAsync(this, 1, n => Task.Run(() =>
                     {
                         if (n == 3)
                             throw new TestException("err3");
@@ -438,7 +444,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () => {
                 var c = this.CreateManualSubscriberProbe<int>();
                 Source.From(Enumerable.Range(1, 5))
-                    .SelectAsync(4, n => Task.Run(() =>
+                    .SelectAsync(this, 4, n => Task.Run(() =>
                     {
                         if (n == 3)
                             throw new TestException("err3");
@@ -460,7 +466,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () => {
                 var c = this.CreateManualSubscriberProbe<int>();
                 Source.From(Enumerable.Range(1, 5))
-                    .SelectAsync(4, n => 
+                    .SelectAsync(this, 4, n => 
                     {
                         var tcs = new TaskCompletionSource<int>();
                         if (n == 3)
@@ -494,7 +500,7 @@ namespace Akka.Streams.Tests.Dsl
                 };
 
                 var t = Source.From(futures)
-                    .SelectAsync(2, x => x)
+                    .SelectAsync(this, 2, x => x)
                     .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                     .RunWith(Sink.First<string>(), Materializer);
 
@@ -508,7 +514,7 @@ namespace Akka.Streams.Tests.Dsl
         public async Task CompleteWithoutDemand()
         {
             var probe = Source.Single(1)
-                .SelectAsync(1, v => Task.Run(async () =>
+                .SelectAsync(this, 1, v => Task.Run(async () =>
                 {
                     await Task.Delay(20);
                     return v;
@@ -524,7 +530,7 @@ namespace Akka.Streams.Tests.Dsl
         public async Task CompleteWithoutDemandCompletedTask()
         {
             var probe = Source.Single(1)
-                .SelectAsync(1, Task.FromResult)
+                .SelectAsync(this, 1, Task.FromResult)
                 .RunWith(this.SinkProbe<int>(), Materializer);
 
             probe.Request(1);
@@ -536,7 +542,7 @@ namespace Akka.Streams.Tests.Dsl
         public async Task CompleteWithoutDemandP2()
         {
             var probe = Source.From(new[] { 1, 2 })
-                .SelectAsync(2, v => Task.Run(async () =>
+                .SelectAsync(this, 2, v => Task.Run(async () =>
                 {
                     await Task.Delay(20);
                     return v;
@@ -552,7 +558,7 @@ namespace Akka.Streams.Tests.Dsl
         public async Task CompleteWithoutDemandCompletedTaskP2()
         {
             var probe = Source.From(new[] { 1, 2 })
-                .SelectAsync(2, Task.FromResult)
+                .SelectAsync(this, 2, Task.FromResult)
                 .RunWith(this.SinkProbe<int>(), Materializer);
 
             probe.Request(2);
@@ -566,7 +572,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async() =>
             {
                 var t = Source.From(Enumerable.Range(1, 3))
-                    .SelectAsync(1, n => Task.Run(() =>
+                    .SelectAsync(this, 1, n => Task.Run(() =>
                     {
                         if (n == 3)
                             throw new TestException("err3b");
@@ -588,7 +594,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 Source.From(Enumerable.Range(1, 5))
-                    .SelectAsync(4, async n =>
+                    .SelectAsync(this, 4, async n =>
                     {
                         await MaybeCancels(n);
                         return n;
@@ -608,7 +614,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             var c = this.CreateManualSubscriberProbe<int>();
             Source.From(Enumerable.Range(1, 5))
-                .SelectAsync(4, n =>
+                .SelectAsync(this, 4, n =>
                 {
                     if (n == 3)
                         throw new TestException("err4");
@@ -629,7 +635,7 @@ namespace Akka.Streams.Tests.Dsl
             var c = this.CreateManualSubscriberProbe<int>();
             Source.From(Enumerable.Range(1, 5))
                 .Select(n => n)
-                .SelectAsync(4, n => Task.Run(async () =>
+                .SelectAsync(this, 4, n => Task.Run(async () =>
                 {
                     await Task.Yield();
                     if(n == 3)
@@ -650,7 +656,7 @@ namespace Akka.Streams.Tests.Dsl
             var c = this.CreateManualSubscriberProbe<int>();
             Source.From(Enumerable.Range(1, 5))
                 .Select(n => n)
-                .SelectAsync(4, async n =>
+                .SelectAsync(this, 4, async n =>
                 {
                     await MaybeCancels(n);
                     return n;
@@ -683,7 +689,7 @@ namespace Akka.Streams.Tests.Dsl
             var c = this.CreateManualSubscriberProbe<string>();
 
             Source.From(["a", "b"])
-                .SelectAsync(4, _ => Task.FromResult<string>(null))
+                .SelectAsync(this, 4, _ => Task.FromResult<string>(null))
                 .To(Sink.FromSubscriber(c)).Run(Materializer);
 
             var sub = await c.ExpectSubscriptionAsync();
@@ -711,7 +717,7 @@ namespace Akka.Streams.Tests.Dsl
             {
                 var first = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var probe = Source.From(["a", "b"])
-                    .SelectAsync(2, s => s == "a" ? first.Task : Null(alreadyCompleted))
+                    .SelectAsync(this, 2, s => s == "a" ? first.Task : Null(alreadyCompleted))
                     .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.StoppingDecider))
                     .RunWith(this.SinkProbe<string>(), Materializer);
 
@@ -723,12 +729,31 @@ namespace Akka.Streams.Tests.Dsl
             }, Materializer);
         }
 
+        // ValueTask is a struct, so this only concerns the Task version, which FlowSelectValueTaskAsyncSpec does not replace
+        [Fact]
+        public async Task A_Flow_with_SelectAsync_must_pass_a_NullReferenceException_to_the_decider_when_the_function_returns_no_task()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var probe = Source.From(Enumerable.Range(1, 3))
+                    .SelectAsync(4, n => n == 2 ? null : Task.FromResult(n))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(
+                        cause => cause is NullReferenceException ? Directive.Resume : Directive.Stop))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(3);
+                await probe.ExpectNextAsync(1);
+                await probe.ExpectNextAsync(3);
+                await probe.ExpectCompleteAsync();
+            }, Materializer);
+        }
+
         [Fact]
         public async Task A_Flow_with_SelectAsync_must_resume_when_task_is_completed_with_null()
         {
             var c = this.CreateManualSubscriberProbe<string>();
             Source.From(["a", "b", "c"])
-                .SelectAsync(4, s => s.Equals("b") ? Task.FromResult<string>(null) : Task.FromResult(s))
+                .SelectAsync(this, 4, s => s.Equals("b") ? Task.FromResult<string>(null) : Task.FromResult(s))
                 .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                 .To(Sink.FromSubscriber(c)).Run(Materializer);
             var sub = await c.ExpectSubscriptionAsync();
@@ -741,13 +766,10 @@ namespace Akka.Streams.Tests.Dsl
         [Fact(DisplayName = "A Flow with SelectAsync must continue emitting after a sequence of nulls")]
         public async Task SelectAsyncNullSequence()
         {
-            var flow = Flow.Create<int>()
-                .SelectAsync(3, v => v is 0 or >= 100 
-                    ? Task.FromResult(v.ToString()) 
-                    : Task.FromResult<string>(null));
-
             var task = Source.From(Enumerable.Range(0, 103))
-                .Via(flow)
+                .SelectAsync(this, 3, v => v is 0 or >= 100 
+                    ? Task.FromResult(v.ToString()) 
+                    : Task.FromResult<string>(null))
                 .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                 .RunWith(Sink.Seq<string>(), Materializer);
 
@@ -758,11 +780,8 @@ namespace Akka.Streams.Tests.Dsl
         [Fact(DisplayName = "A Flow with SelectAsync must complete without emitting any elements after a sequence of nulls only")]
         public async Task SelectAsyncAllNullSequence()
         {
-            var flow = Flow.Create<int>()
-                .SelectAsync(3, _ => Task.FromResult<string>(null));
-
             var task = Source.From(Enumerable.Range(0, 10))
-                .Via(flow)
+                .SelectAsync(this, 3, _ => Task.FromResult<string>(null))
                 .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                 .RunWith(Sink.Seq<string>(), Materializer);
 
@@ -779,7 +798,7 @@ namespace Akka.Streams.Tests.Dsl
             var taskSources = new[] { ts1, ts2, ts3 };
 
             var task = Source.From(taskSources)
-                .SelectAsync(2, t => t.Task)
+                .SelectAsync(this, 2, t => t.Task)
                 .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                 .RunWith(Sink.Seq<string>(), Materializer);
 
@@ -799,7 +818,7 @@ namespace Akka.Streams.Tests.Dsl
                 var sub = this.CreateManualSubscriberProbe<int>();
 
                 Source.FromPublisher(pub)
-                    .SelectAsync(4, _ => Task.FromResult(0))
+                    .SelectAsync(this, 4, _ => Task.FromResult(0))
                     .RunWith(Sink.FromSubscriber(sub), Materializer);
 
                 var upstream = await pub.ExpectSubscriptionAsync();
@@ -821,7 +840,7 @@ namespace Akka.Streams.Tests.Dsl
                 var counter = new AtomicCounter();
 
                 var result = await Source.From(Enumerable.Range(1, n))
-                    .SelectAsync(parallelism, async _ =>
+                    .SelectAsync(this, parallelism, async _ =>
                     {
                         if (counter.IncrementAndGet() > parallelism)
                             throw new Exception("Parallelism exceeded");
@@ -842,7 +861,7 @@ namespace Akka.Streams.Tests.Dsl
         {
             var failCount = new AtomicCounter(0);
             var result = await Source.From(new[]{true, false})
-                .SelectAsync(1, elem => 
+                .SelectAsync(this, 1, elem => 
                 {
                     if (elem)
                         throw new TestException("this has gone too far");
@@ -879,7 +898,7 @@ namespace Akka.Streams.Tests.Dsl
                     costFunction: i => i,
                     seed: r => ImmutableList.Create([r]),
                     aggregate: (oldRows, i) => oldRows.Add(i))
-                .SelectAsync(
+                .SelectAsync(this,
                     parallelism: 3,
                     asyncMapper: mapFunc)
                 .AddAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.RestartingDecider))
@@ -918,7 +937,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var probe = Source.From(Enumerable.Range(1, 2))
-                    .SelectAsync(2, n => n == 2 ? Failed<int>(alreadyCompleted) : Task.FromResult(n))
+                    .SelectAsync(this, 2, n => n == 2 ? Failed<int>(alreadyCompleted) : Task.FromResult(n))
                     .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ => directive))
                     .RunWith(this.SinkProbe<int>(), Materializer);
 
@@ -934,7 +953,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var probe = Source.From(["a", "b"])
-                    .SelectAsync(2, s => Task.FromResult(s == "b" ? null : s))
+                    .SelectAsync(this, 2, s => Task.FromResult(s == "b" ? null : s))
                     .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                     .RunWith(this.SinkProbe<string>(), Materializer);
 
@@ -952,7 +971,7 @@ namespace Akka.Streams.Tests.Dsl
                 var first = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var dropped = new AtomicCounter(0);
                 var probe = Source.From(Enumerable.Range(1, 3))
-                    .SelectAsync(3, n => n == 1 ? first.Task : Failed<int>(true))
+                    .SelectAsync(this, 3, n => n == 1 ? first.Task : Failed<int>(true))
                     .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ =>
                     {
                         dropped.IncrementAndGet();
@@ -974,7 +993,7 @@ namespace Akka.Streams.Tests.Dsl
             await this.AssertAllStagesStoppedAsync(async () =>
             {
                 var probe = Source.From(Enumerable.Range(1, 4))
-                    .SelectAsync(4, n => n % 2 == 0 ? Failed<int>(true) : Task.FromResult(n))
+                    .SelectAsync(this, 4, n => n % 2 == 0 ? Failed<int>(true) : Task.FromResult(n))
                     .WithAttributes(ActorAttributes.CreateSupervisionStrategy(Deciders.ResumingDecider))
                     .RunWith(this.SinkProbe<int>(), Materializer);
 
@@ -1001,7 +1020,7 @@ namespace Akka.Streams.Tests.Dsl
                 var dropped = new AtomicCounter(0);
                 var failure = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var probe = Source.From(Enumerable.Range(1, last))
-                    .SelectAsync(parallelism, n =>
+                    .SelectAsync(this, parallelism, n =>
                     {
                         mapped.IncrementAndGet();
                         return n is 1 or last ? Task.FromResult(n) : failure.Task;
@@ -1037,7 +1056,7 @@ namespace Akka.Streams.Tests.Dsl
             {
                 var calls = new AtomicCounter(0);
                 var probe = Source.From(Enumerable.Range(1, 3))
-                    .SelectAsync(1, _ => Failed<int>(alreadyCompleted))
+                    .SelectAsync(this, 1, _ => Failed<int>(alreadyCompleted))
                     .WithAttributes(ActorAttributes.CreateSupervisionStrategy(_ =>
                         calls.IncrementAndGet() == 1 ? throw new TestException("decider") : Directive.Resume))
                     .RunWith(this.SinkProbe<int>(), Materializer);
@@ -1057,7 +1076,7 @@ namespace Akka.Streams.Tests.Dsl
             {
                 var calls = new AtomicCounter(0);
                 var result = await Source.From(Enumerable.Range(1, 5))
-                    .SelectAsync(2, n => n switch
+                    .SelectAsync(this, 2, n => n switch
                     {
                         2 => Failed<string>(alreadyCompleted),
                         4 => Task.FromResult<string>(null),
@@ -1075,5 +1094,66 @@ namespace Akka.Streams.Tests.Dsl
                 calls.Current.Should().Be(2);
             }, Materializer);
         }
+
+        /// <summary>
+        /// A cancelled task, either right away or after the stage has started waiting for it.
+        /// </summary>
+        private static async Task<int> Cancelled(bool alreadyCompleted)
+        {
+            if (!alreadyCompleted)
+                await Task.Delay(20);
+            throw new OperationCanceledException("cancelled");
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task A_Flow_with_SelectAsync_must_fail_when_a_task_is_cancelled(bool alreadyCompleted)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var probe = Source.From(Enumerable.Range(1, 3))
+                    .SelectAsync(this, 1, n => n == 2 ? Cancelled(alreadyCompleted) : Task.FromResult(n))
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(10);
+                await probe.ExpectNextAsync(1);
+                (await probe.ExpectErrorAsync()).Should().BeAssignableTo<OperationCanceledException>();
+            }, Materializer);
+        }
+
+        [Theory]
+        [InlineData(true, Directive.Resume)]
+        [InlineData(false, Directive.Resume)]
+        [InlineData(true, Directive.Restart)]
+        [InlineData(false, Directive.Restart)]
+        public async Task A_Flow_with_SelectAsync_must_drop_a_cancelled_task_when_the_decider_continues(bool alreadyCompleted, Directive directive)
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var causes = new List<Exception>();
+                var result = await Source.From(Enumerable.Range(1, 5))
+                    .SelectAsync(this, 4, n => n == 3 ? Cancelled(alreadyCompleted) : Task.FromResult(n))
+                    .WithAttributes(ActorAttributes.CreateSupervisionStrategy(cause =>
+                    {
+                        causes.Add(cause);
+                        return directive;
+                    }))
+                    .RunWith(Sink.Seq<int>(), Materializer)
+                    .WaitAsync(3.Seconds());
+
+                result.Should().Equal(1, 2, 4, 5);
+                causes.Should().ContainSingle().Which.Should().BeAssignableTo<OperationCanceledException>();
+            }, Materializer);
+        }
+    }
+
+    internal static class FlowSelectAsyncSpecExtensions
+    {
+        /// <summary>
+        /// Applies the operator that <paramref name="spec"/> tests.
+        /// </summary>
+        public static Source<TOut, TMat> SelectAsync<TIn, TOut, TMat>(this Source<TIn, TMat> source, FlowSelectAsyncSpec spec, int parallelism, Func<TIn, Task<TOut>> asyncMapper)
+            => spec.ApplySelectAsync(source, parallelism, asyncMapper);
     }
 }

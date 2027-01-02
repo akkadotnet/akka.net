@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Akka.Event;
 using Akka.Streams.Implementation.Fusing;
@@ -35,6 +36,28 @@ namespace Akka.Streams.Dsl
             var stage = new SelectAsync<(TOut, TCtx), (TOut2, TCtx)>(parallelism,
                 async x => (await fn(x.Item1), x.Item2));
             return flow.Via(Flow.FromGraph(stage));
+        }
+
+        /// <summary>
+        /// Context-preserving variant of <see cref="FlowOperations.SelectValueTaskAsync{T,TIn,TOut,TMat}"/>
+        /// </summary>
+        public static FlowWithContext<TIn, TCtx, TOut2, TCtx, TMat> SelectValueTaskAsync<TIn, TCtx, TOut, TOut2, TMat>(
+            this FlowWithContext<TIn, TCtx, TOut, TCtx, TMat> flow, int parallelism, Func<TOut, ValueTask<TOut2>> fn)
+        {
+            return flow.Via(Flow.FromGraph(SelectValueTaskAsyncStage<TOut, TCtx, TOut2>(parallelism, fn)));
+        }
+
+        /// <summary>
+        /// Creates a stage that maps the element with <paramref name="fn"/> and passes the context on.
+        /// </summary>
+        internal static SelectValueTaskAsync<(TOut, TCtx), (TOut2, TCtx)> SelectValueTaskAsyncStage<TOut, TCtx, TOut2>(
+            int parallelism, Func<TOut, ValueTask<TOut2>> fn)
+        {
+            // Pooled, so that keeping the context does not allocate for every element that has to be waited for.
+            // The stage consumes each task exactly once, which pooling requires.
+            return new SelectValueTaskAsync<(TOut, TCtx), (TOut2, TCtx)>(parallelism,
+                [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+                async ValueTask<(TOut2, TCtx)> ((TOut, TCtx) x) => (await fn(x.Item1), x.Item2));
         }
 
         /// <summary>
@@ -227,6 +250,15 @@ namespace Akka.Streams.Dsl
             var stage = new SelectAsync<(TOut, TCtx), (TOut2, TCtx)>(parallelism,
                 async x => (await fn(x.Item1), x.Item2));
             return flow.Via(Flow.FromGraph(stage));
+        }
+
+        /// <summary>
+        /// Context-preserving variant of <see cref="SourceOperations.SelectValueTaskAsync{TIn,TOut,TMat}"/>
+        /// </summary>
+        public static SourceWithContext<TOut2, TCtx, TMat> SelectValueTaskAsync<TOut, TCtx, TOut2, TMat>(
+            this SourceWithContext<TOut, TCtx, TMat> flow, int parallelism, Func<TOut, ValueTask<TOut2>> fn)
+        {
+            return flow.Via(Flow.FromGraph(FlowWithContextOperations.SelectValueTaskAsyncStage<TOut, TCtx, TOut2>(parallelism, fn)));
         }
 
         /// <summary>

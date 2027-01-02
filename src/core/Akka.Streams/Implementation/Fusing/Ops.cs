@@ -2575,187 +2575,101 @@ namespace Akka.Streams.Implementation.Fusing
     /// <summary>
     /// INTERNAL API
     /// </summary>
+    /// <typeparam name="TIn">The type of incoming elements.</typeparam>
+    /// <typeparam name="TOut">The type of mapped elements.</typeparam>
+    [InternalApi]
+    public sealed class SelectValueTaskAsync<TIn, TOut> : GraphStage<FlowShape<TIn, TOut>>
+    {
+        #region internal classes
+
+        private sealed class Logic : OrderedSelectAsyncLogic<TIn, TOut>
+        {
+            private readonly Func<TIn, ValueTask<TOut>> _mapFunc;
+
+            public Logic(Attributes inheritedAttributes, SelectValueTaskAsync<TIn, TOut> stage)
+                : base(stage.Shape, stage._parallelism, inheritedAttributes, "SelectValueTaskAsync")
+            {
+                _mapFunc = stage._mapFunc;
+            }
+
+            protected override ValueTask<TOut> Invoke(TIn message) => _mapFunc(message);
+        }
+
+        #endregion
+
+        private readonly int _parallelism;
+        private readonly Func<TIn, ValueTask<TOut>> _mapFunc;
+
+        /// <summary>
+        /// The inlet that receives the elements to map.
+        /// </summary>
+        public readonly Inlet<TIn> In = new("SelectValueTaskAsync.in");
+
+        /// <summary>
+        /// The outlet that emits mapped elements in input order.
+        /// </summary>
+        public readonly Outlet<TOut> Out = new("SelectValueTaskAsync.out");
+
+        /// <summary>
+        /// Creates a stage that maps elements with a <see cref="ValueTask{TResult}"/>-returning function and keeps their order.
+        /// </summary>
+        /// <param name="parallelism">The maximum number of tasks that run at the same time.</param>
+        /// <param name="mapFunc">Maps one element.</param>
+        public SelectValueTaskAsync(int parallelism, Func<TIn, ValueTask<TOut>> mapFunc)
+        {
+            _parallelism = parallelism;
+            _mapFunc = mapFunc;
+            Shape = new FlowShape<TIn, TOut>(In, Out);
+        }
+
+        /// <summary>
+        /// The default attributes for this stage.
+        /// </summary>
+        protected override Attributes InitialAttributes { get; } = Attributes.CreateName("selectValueTaskAsync");
+
+        /// <summary>
+        /// The flow shape connecting input elements to mapped elements.
+        /// </summary>
+        public override FlowShape<TIn, TOut> Shape { get; }
+
+        /// <summary>
+        /// Creates logic that runs mapping tasks concurrently and emits results in input order.
+        /// </summary>
+        /// <param name="inheritedAttributes">The attributes used to select the supervision strategy.</param>
+        /// <returns>The stage logic.</returns>
+        protected override GraphStageLogic CreateLogic(Attributes inheritedAttributes)
+            => new Logic(inheritedAttributes, this);
+    }
+
+    /// <summary>
+    /// INTERNAL API
+    /// </summary>
     #nullable enable
     [InternalApi]
     public sealed class SelectAsync<TIn, TOut> : GraphStage<FlowShape<TIn, TOut>>
     {
         #region internal classes
 
-        private sealed class Logic : InAndOutGraphStageLogic
+        private sealed class Logic : OrderedSelectAsyncLogic<TIn, TOut>
         {
-            private sealed class Holder<T>(object? message, Result<T> element)
-            {
-                public object? Message { get; } = message;
-                
-                public Result<T> Element { get; private set; } = element;
+            private readonly Func<TIn, Task<TOut>> _mapFunc;
 
-                public void SetElement(Result<T> result)
-                {
-                    Element = result.IsSuccess && result.Value == null
-                        ? Result.Failure<T>(ReactiveStreamsCompliance.ElementMustNotBeNullException)
-                        : result;
-                }
+            public Logic(Attributes inheritedAttributes, SelectAsync<TIn, TOut> stage)
+                : base(stage.Shape, stage._parallelism, inheritedAttributes, "SelectAsync")
+            {
+                _mapFunc = stage._mapFunc;
             }
 
-            private static readonly Exception NotYetThereException = new Exception();
-            private static readonly Result<TOut> NotYetThere = Result.Failure<TOut>(NotYetThereException);
+            // Existing deciders may match on the type of this exception. The ValueTask constructor would throw an
+            // ArgumentNullException instead.
+            protected override ValueTask<TOut> Invoke(TIn message)
+                => new(_mapFunc(message) ?? throw new NullReferenceException("The function passed to SelectAsync returned null instead of a task"));
 
-            private readonly SelectAsync<TIn, TOut> _stage;
-            private readonly Decider _decider;
-
-            private IBuffer<Holder<TOut>> _buffer = null!; // gets initialized in PreStart
-            private readonly Action<(Holder<TOut> holder, Result<TOut> result)> _taskCallback;
-
-            public Logic(Attributes inheritedAttributes, SelectAsync<TIn, TOut> stage) : base(stage.Shape)
-            {
-                _stage = stage;
-                var attr = inheritedAttributes.GetAttribute<ActorAttributes.SupervisionStrategy>();
-                _decider = attr != null ? attr.Decider : Deciders.StoppingDecider;
-
-                _taskCallback = GetAsyncCallback<(Holder<TOut> holder, Result<TOut> result)>(t => HolderCompleted(t.holder, t.result));
-
-                SetHandlers(stage.In, stage.Out, this);
-            }
-
-            public override void OnPush()
-            {
-                var message = Grab(_stage.In);
-                Debug.Assert(_buffer != null, nameof(_buffer) + " != null");
-                Debug.Assert(message != null, nameof(message) + " != null");
-                Task<TOut> task;
-                bool isCompleted;
-                try
-                {
-                    task = _stage._mapFunc(message);
-                    isCompleted = task.IsCompleted; // inside the try block, as the function may return null
-                }
-                catch (Exception e)
-                {
-                    var strategy = _decider(e);
-                    Log.Error(e, "An exception occured inside SelectAsync while processing message [{0}]. Supervision strategy: {1}", message, strategy);
-                    switch (strategy)
-                    {
-                        case Directive.Stop:
-                            FailStage(e);
-                            break;
-                        
-                        case Directive.Resume:
-                        case Directive.Restart:
-                            break;
-                        
-                        default:
-                            throw new ArgumentOutOfRangeException($"Unknown SupervisionStrategy directive: {strategy}", e);
-                    }
-
-                    PullIfNeeded();
-                    return;
-                }
-
-                var holder = new Holder<TOut>(message, NotYetThere);
-                _buffer!.Enqueue(holder);
-
-                // We dispatch the task if it's ready to optimize away
-                // scheduling it to an execution context.
-                // This is outside the try block above, so that an exception thrown by the decider fails the stage
-                // instead of being passed to the decider again.
-                if (isCompleted)
-                {
-                    HolderCompleted(holder, Result.FromTask(task));
-                }
-                else
-                {
-                    async Task WaitForTask()
-                    {
-                        Result<TOut> result;
-                        try
-                        {
-                            result = Result.Success(await task);
-                        }
-                        catch
-                        {
-                            // Await throws only the first fault. Read the completed task to preserve all faults.
-                            result = Result.FromTask(task);
-                        }
-
-                        _taskCallback((holder, result));
-                    }
-
-                    _ = WaitForTask();
-                }
-
-                PullIfNeeded();
-            }
-
-            public override void OnUpstreamFinish() => PushOne();
-
-            public override void OnPull() => PushOne();
-
-            public override void PreStart() => _buffer = Buffer.Create<Holder<TOut>>(_stage._parallelism, Materializer);
-
-            private void PushOne()
-            {
-                Debug.Assert(_buffer != null, nameof(_buffer) + " != null");
-                
-                // an unfinished element at the head blocks the ones behind it, to keep the order
-                while (!_buffer!.IsEmpty && _buffer.Peek()!.Element.Exception != NotYetThereException)
-                {
-                    // Keep failed tasks in the buffer while upstream is open so that they count toward
-                    // parallelism. After upstream closes, drop them without demand so the stage can complete.
-                    var result = _buffer.Peek()!.Element;
-                    if (!IsAvailable(_stage.Out) && (result.IsSuccess || !IsClosed(_stage.In)))
-                        break;
-
-                    _buffer.Dequeue();
-
-                    // A failure only gets here if the supervision strategy, applied in HolderCompleted, was to drop it
-                    if (result.IsSuccess)
-                        Push(_stage.Out!, result.Value);
-                }
-
-                PullIfNeeded();
-            }
-
-            private void PullIfNeeded()
-            {
-                if(IsClosed(_stage.In) && _buffer!.IsEmpty)
-                    CompleteStage();
-                else if(_buffer!.Used < _stage._parallelism && !HasBeenPulled(_stage.In))
-                    TryPull(_stage.In);
-                // else already pulled and waiting for next element
-            }
-
-            private void HolderCompleted(Holder<TOut> holder, Result<TOut> result)
-            {
-                // we may not be at the front of the line right now, so save the result for later
-                holder.SetElement(result);
-
-                // not the result itself, as the holder turns a null value into a failure
-                if (holder.Element.IsSuccess)
-                {
-                    PushOne();
-                    return;
-                }
-                
-                var exception = holder.Element.Exception;
-                var strategy = _decider(exception);
-                Log.Error(exception, "An exception occured inside SelectAsync while executing Task. Supervision strategy: {0}", strategy);
-                switch (strategy)
-                {
-                    case Directive.Stop:
-                        FailStage(exception);
-                        break;
-                    
-                    case Directive.Resume:
-                    case Directive.Restart:
-                        PushOne();
-                        break;
-                    
-                    default:
-                        throw new ArgumentOutOfRangeException($"Unknown SupervisionStrategy directive: {strategy}", exception);
-                }
-            }
-
-            public override string ToString() => $"SelectAsync.Logic(buffer={_buffer})";
+            // Awaiting a task throws only its first fault. Read the completed task to preserve all of them.
+            protected override SlimResult<TOut> GetCompleted(ValueTask<TOut> task)
+                => task.IsCompletedSuccessfully
+                    ? base.GetCompleted(task)
+                    : SlimResult<TOut>.ForError(Result.FromTask(task.AsTask()).Exception!);
         }
 
         #endregion

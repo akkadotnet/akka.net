@@ -12,6 +12,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Akka.Streams.Dsl;
 using Akka.Streams.TestKit;
+using Akka.Streams.Tests.TestHelpers;
 using Akka.Streams.Util;
 using Akka.TestKit.Extensions;
 using Akka.TestKit;
@@ -366,6 +367,97 @@ namespace Akka.Streams.Tests.Dsl
                 
                 return Task.FromResult(((b, a + b), a).AsOption());
             }).RunAggregate(ImmutableStack<int>.Empty, (ints, i) => ints.Push(i), Materializer).Result.Should().Equal(Expected);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task UnfoldValueTaskAsync_Source_must_generate_a_finite_fibonacci_sequence(bool alreadyCompleted)
+        {
+            var result = await Source.UnfoldValueTaskAsync((0, 1), async tuple =>
+            {
+                var (a, b) = tuple;
+                if (!alreadyCompleted)
+                    await Task.Yield();
+
+                return a > 10000000 ? Option<((int, int), int)>.None : ((b, a + b), a).AsOption();
+            }).RunAggregate(ImmutableStack<int>.Empty, (ints, i) => ints.Push(i), Materializer).WaitAsync(TimeSpan.FromSeconds(3));
+
+            result.Should().Equal(Expected);
+        }
+
+        [Theory]
+        [InlineData(true, true)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        public async Task UnfoldValueTaskAsync_Source_must_fail_when_the_task_is_cancelled_or_fails(bool cancelled, bool alreadyCompleted)
+        {
+            Exception error = cancelled ? new OperationCanceledException("cancelled") : new TestException("failed");
+            var probe = Source.UnfoldValueTaskAsync<int, int>(0, async state =>
+                {
+                    if (state == 0)
+                        return (1, 42);
+                    if (!alreadyCompleted)
+                        await Task.Delay(20);
+                    throw error;
+                })
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(2);
+            await probe.ExpectNextAsync(42);
+            (await probe.ExpectErrorAsync()).Should().BeSameAs(error);
+        }
+
+        [Fact]
+        public async Task UnfoldValueTaskAsync_Source_must_fail_when_the_function_throws()
+        {
+            var probe = Source.UnfoldValueTaskAsync<int, int>(0, _ => throw new TestException("thrown"))
+                .RunWith(this.SinkProbe<int>(), Materializer);
+
+            await probe.RequestAsync(1);
+            (await probe.ExpectErrorAsync()).Message.Should().Be("thrown");
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task UnfoldValueTaskAsync_Source_must_consume_a_pending_task_once_when_the_stream_is_cancelled(bool fails)
+        {
+            var task = new ManualValueTaskSource<Option<(int, int)>>();
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                var probe = Source.UnfoldValueTaskAsync(0, _ => task.Start())
+                    .RunWith(this.SinkProbe<int>(), Materializer);
+
+                await probe.RequestAsync(1);
+                await task.Awaited.WaitAsync(TimeSpan.FromSeconds(3));
+                await probe.CancelAsync();
+            }, Materializer);
+
+            // the stage has stopped by now
+            task.Results.Should().Be(0);
+            task.Complete((1, 1), fails ? new TestException("late") : null);
+            task.Results.Should().Be(1);
+        }
+
+        [Fact]
+        public async Task UnfoldValueTaskAsync_Source_must_keep_state_and_values_when_reusing_a_pooled_operation()
+        {
+            await this.AssertAllStagesStoppedAsync(async () =>
+            {
+                const int count = 5000;
+                var operation = new ManualValueTaskSource<Option<(int, (long, long, long))>>();
+
+                var result = await Source.UnfoldValueTaskAsync(1, n => operation.StartNext(
+                        n <= count ? (n + 1, ((long)n, (long)n, (long)n)) : Option<(int, (long, long, long))>.None,
+                        alreadyCompleted: n % 3 == 0))
+                    .RunWith(Sink.Seq<(long, long, long)>(), Materializer)
+                    .WaitAsync(TimeSpan.FromSeconds(20));
+
+                result.Should().Equal(Enumerable.Range(1, count).Select(n => ((long)n, (long)n, (long)n)));
+                operation.Results.Should().Be(count + 1); // the last one ends the source
+            }, Materializer);
         }
 
         [Fact]
